@@ -1,26 +1,38 @@
 """Read-only explanations of the outbound worker's eligibility checks."""
+import json
 import os
 import time
 from datetime import datetime, timezone
 
 import sequence_conditions
+import sequence_delivery
+from phone_campaigns import dial_number
+
+
+def email_totals(c, midnight):
+    history = f"""FROM messages m JOIN campaigns p ON p.id=m.campaign_id
+        {sequence_delivery.STEP_JOIN} WHERE {sequence_delivery.EMAIL_HISTORY}"""
+    sent = c.execute(f'SELECT COUNT(*) {history} AND m.sent_at>=?', (midnight,)).fetchone()[0]
+    last = c.execute(f'SELECT MAX(m.sent_at) {history}').fetchone()[0] or 0
+    return sent, last
 
 
 def annotate(c, campaign, messages, now=None):
     now = time.time() if now is None else now
-    history = [dict(row) for row in c.execute(
-        'SELECT * FROM messages WHERE campaign_id=?', (campaign['id'],))]
     by_person = {}
-    for row in history:
+    for row in c.execute('SELECT * FROM messages WHERE campaign_id=?', (campaign['id'],)):
         by_person.setdefault(row['contact_id'], []).append(row)
-    contacts = {row['id']: dict(row) for row in c.execute(
-        'SELECT t.* FROM contacts t WHERE t.id IN (SELECT contact_id FROM messages WHERE campaign_id=?)',
+    contacts = {row['id']: row for row in c.execute(
+        'SELECT * FROM contacts WHERE id IN (SELECT contact_id FROM messages WHERE campaign_id=?)',
         (campaign['id'],))}
-    steps = {row['position']: row['delay_days'] for row in c.execute(
-        'SELECT position,delay_days FROM steps WHERE campaign_id=?', (campaign['id'],))}
+    steps = {row['position']: row for row in c.execute(
+        'SELECT position,delay_days,channel FROM steps WHERE campaign_id=?', (campaign['id'],))}
+    mixed = campaign['channel'] == 'mixed'
+    calls = {(row['contact_id'], row['position']): row['outcome'] for row in c.execute(
+        'SELECT contact_id,position,outcome FROM phone_campaign_calls WHERE campaign_id=?',
+        (campaign['id'],))} if mixed else {}
     midnight = datetime.fromtimestamp(now, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    sent = c.execute('SELECT COUNT(*) FROM messages WHERE sent_at>=?', (midnight,)).fetchone()[0]
-    last = c.execute('SELECT MAX(sent_at) FROM messages').fetchone()[0] or 0
+    sent, last = email_totals(c, midnight)
     limit = int(os.getenv('DAILY_SEND_LIMIT', '50'))
     interval = int(os.getenv('SEND_INTERVAL_SECONDS', '60'))
     simulation = c.execute("SELECT value FROM app_preferences WHERE key='data_simulation'").fetchone()
@@ -30,29 +42,24 @@ def annotate(c, campaign, messages, now=None):
     for message in messages:
         code = message['status']
         earliest = None
+        position = message['position']
+        person = contacts.get(message['contact_id'])
+        step = steps.get(position)
+        channel = (step['channel'] if step else None) or campaign['channel']
+        message['delivery_channel'] = channel
+        if mixed and channel == 'phone':
+            research = json.loads(person['research_data'] or '{}') if person else {}
+            message['dial'] = dial_number(research.get('work_phone'))
+            message['call_outcome'] = calls.get((message['contact_id'], position))
         if code == 'queued':
-            person = contacts.get(message['contact_id'])
-            previous = [row for row in by_person.get(message['contact_id'], []) if row['position'] < message['position']]
-            if campaign['channel'] == 'linkedin':
-                if not person or person['status'] != 'active':code = 'contact_inactive'
-                elif person['simulated']:code = 'simulated_contact'
-                elif not sequence_conditions.matches(campaign['conditions'], person, 0):code = 'condition'
-                elif any(row['status'] != 'sent' for row in previous):code = 'previous_step'
-                elif not sequence_conditions.matches(campaign['conditions'], person, message['position'], message['position']-1):code = 'condition'
-                else:
-                    earliest=message['due']
-                    predecessor=next((row for row in previous if row['position']==message['position']-1),None)
-                    if message['position'] and (not predecessor or predecessor['sent_at'] is None or message['position'] not in steps or predecessor['position'] not in steps):
-                        code='previous_step';earliest=None
-                    else:
-                        if predecessor:earliest=max(earliest,predecessor['sent_at']+(steps[message['position']]-steps[predecessor['position']])*86400)
-                        code='scheduled' if earliest>now else 'ready'
-                        if earliest is not None:next_times.append(max(now,earliest))
-            elif campaign['status'] != 'active':
+            previous = [row for row in by_person.get(message['contact_id'], []) if row['position'] < position]
+            legacy_linkedin = not mixed and channel == 'linkedin'
+            uses_smtp_limits = channel == 'email'
+            if not legacy_linkedin and campaign['status'] != 'active':
                 code = 'paused' if campaign['status'] == 'paused' else 'not_started'
-            elif simulation and simulation['value'] == 'on':
+            elif not legacy_linkedin and simulation and simulation['value'] == 'on':
                 code = 'simulation'
-            elif not smtp:
+            elif uses_smtp_limits and not smtp:
                 code = 'smtp_missing'
             elif not person or person['status'] != 'active':
                 code = 'contact_inactive'
@@ -60,33 +67,32 @@ def annotate(c, campaign, messages, now=None):
                 code = 'simulated_contact'
             elif not sequence_conditions.matches(campaign['conditions'], person, 0):
                 code = 'condition'
-            elif any(row['status'] != 'sent' for row in previous):
+            elif any(row['status'] not in ('sent', 'skipped') for row in previous):
                 code = 'previous_step'
-            elif not sequence_conditions.matches(campaign['conditions'], person, message['position'], message['position']-1):
+            elif not sequence_conditions.matches(campaign['conditions'], person, position, None if mixed else position-1):
                 code = 'condition'
             else:
-                earliest = message['due']
-                predecessor = next((row for row in previous if row['position'] == message['position']-1), None)
-                if message['position'] and (not predecessor or predecessor['sent_at'] is None or message['position'] not in steps or predecessor['position'] not in steps):
+                prior = next((row for row in previous if row['position'] == position-1), None)
+                completed_at = (prior['due'] if prior['status'] == 'skipped' else prior['sent_at']) if prior else None
+                prior_step = steps.get(position-1)
+                if position and (completed_at is None or not step or not prior_step):
                     code = 'previous_step'
-                    earliest = None
                 else:
-                    if predecessor:
-                        earliest = max(earliest, predecessor['sent_at'] + (steps[message['position']]-steps[predecessor['position']])*86400)
-                    earliest = max(earliest, last+interval)
-                    if sent >= limit:
-                        earliest = max(earliest, midnight+86400)
-                        code = 'daily_limit'
-                    elif last+interval > now:
+                    earliest = message['due']
+                    if prior:
+                        earliest = max(earliest, completed_at + (step['delay_days'] - prior_step['delay_days'])*86400)
+                    if uses_smtp_limits:
                         earliest = max(earliest, last+interval)
+                    code = 'scheduled' if earliest > now else 'ready'
+                    if mixed and ((channel == 'email' and not sequence_delivery.email_available(person['email'])) or
+                                  (channel == 'phone' and not message['dial'])):
+                        code = 'missing_destination'
+                    elif uses_smtp_limits and sent >= limit:
+                        earliest = max(earliest, midnight+86400) if limit > 0 else None
+                        code = 'daily_limit'
+                    elif uses_smtp_limits and last+interval > now:
                         code = 'interval'
-                    elif earliest > now:
-                        code = 'scheduled'
-                    else:
-                        code = 'ready'
-                    if limit <= 0:
-                        earliest = None
-                    elif earliest is not None:
+                    if earliest is not None:
                         next_times.append(max(now, earliest))
         message['delivery_reason'] = code
         message['next_attempt_at'] = earliest

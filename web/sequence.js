@@ -4,23 +4,41 @@ let sequenceInsertAt=null;
 try{sequenceView=localStorage.getItem('kaska-sequence-view')==='list'?'list':'tree'}catch{}
 const conditionFields={email:'Email',company:'Firma',role:'Stanowisko'};
 const conditionOps={is_set:'jest ustawione',is_not_set:'nie jest ustawione',contains:'zawiera',equals:'jest równe',not_contains:'nie zawiera'};
-function resetSequence(){builderConditions=[{field:'email',operator:'is_set',value:''}];builderSelectedStep=0;sequenceInsertAt=null;sequenceCamera={x:0,y:0,scale:1,fitted:false}}
+const sequenceChannels={
+ email:{label:'E-mail',action:'Wyślij email',icon:'✉'},
+ linkedin:{label:'LinkedIn',action:'Wiadomość LinkedIn',icon:'in'},
+ phone:{label:'Telefon',action:'Dodaj do wydzwonienia',icon:'☎'},
+ manual:{label:'Manual interaction',action:'Zadanie w przeglądarce',icon:'↗'},
+};
+function builderStepChannel(step){return $('#build-channel')?.value==='manual'?'manual':step.querySelector('[name=step_channel]')?.value||'email'}
+function resetSequence(){builderConditions=[];builderSelectedStep=0;sequenceInsertAt=null;sequenceCamera={x:0,y:0,scale:1,fitted:false}}
 function phoneSequenceEditor(){return $('#sequence-map')?.phoneEditor}
-function sequenceConditionMarkup(rules,position,y){
- return `<button type="button" class="sequence-node condition-node" data-x="780" data-y="${y}" data-flow-condition="${position}"><small>${position==='entry'?'Warunek wejścia':'Warunek'}</small><strong>◇ Warunek</strong><span>${rules.length?rules.map(c=>`<span><span>${esc(conditionFields[c.field]||c.field)}</span> · <span>${esc(conditionOps[c.operator]||c.operator)}</span> ${c.value?`<span data-no-translate>${esc(c.value)}</span>`:''}</span>`).join(''):'Bez dodatkowych warunków'}</span></button><span class="branch-badge branch-no" data-x="540" data-y="${y+123}">Nie</span><div class="sequence-stop" data-x="280" data-y="${y+145}" data-skip-after="${position}">Pomiń odbiorcę</div><span class="branch-badge branch-yes" data-x="925" data-y="${y+123}">Tak</span>`;
+function sequenceConditionMarkup(rules,position,y,x){
+ return `<button type="button" class="sequence-node condition-node" data-x="${x}" data-y="${y}" data-flow-condition="${position}"><small>${position==='entry'?'Warunek wejścia':'Warunek'}</small><strong>◇ Warunek</strong><span>${rules.map(c=>`<span><span>${esc(conditionFields[c.field]||c.field)}</span> · <span>${esc(conditionOps[c.operator]||c.operator)}</span> ${c.value?`<span data-no-translate>${esc(c.value)}</span>`:''}</span>`).join('')}</span></button><span class="branch-badge branch-no" data-x="420" data-y="${y+123}">Nie</span><div class="sequence-stop" data-x="160" data-y="${y+145}" data-skip-after="${position}">Pomiń odbiorcę</div><span class="branch-badge branch-yes" data-x="${x+145}" data-y="${y+123}">Tak</span>`;
 }
 function sequenceSceneMarkup(steps){
  let y=65,html='',paths=[];
  const phone=phoneSequenceEditor();
- const condition=(rules,position)=>{html+=sequenceConditionMarkup(rules,position,y);paths.push(`M900 ${y+100} V${y+190}`,`M900 ${y+100} V${y+130} H400 V${y+145}`);y+=190};
- condition(builderConditions.filter(c=>c.before_step===undefined),'entry');
+ const x=builderConditions.length?620:480,axis=x+120;
+ const condition=(rules,position)=>{
+  if(!rules.length)return;
+  html+=sequenceConditionMarkup(rules,position,y,x);
+  paths.push(`M${axis} ${y+100} V${y+190}`,`M${axis} ${y+100} V${y+130} H280 V${y+145}`);y+=190;
+ };
+ const entry=builderConditions.filter(c=>c.before_step===undefined);
+ if(entry.length)condition(entry,'entry');
+ else{
+  html+=`<div class="sequence-entry" data-x="${x}" data-y="${y}">Aktywny odbiorca</div>`;
+  paths.push(`M${axis} ${y+33} V${y+62}`);y+=62;
+ }
  for(let position=0;position<=steps.length;position++){
   const rules=builderConditions.filter(c=>c.before_step===position);if(rules.length)condition(rules,position);
-  if(!phone?.locked)html+=`<button type="button" class="sequence-add" data-x="884" data-y="${y}" data-canvas-add="${position}" aria-label="${esc(translateUiText('Dodaj krok'))} ${position+1}">+</button>`;
+  if(!phone?.locked)html+=`<button type="button" class="sequence-add" data-x="${axis-16}" data-y="${y}" data-canvas-add="${position}" aria-label="${esc(translateUiText('Dodaj krok'))} ${position+1}">+</button>`;
   if(position<steps.length){
-   paths.push(`M900 ${y+32} V${y+65}`);y+=65;
+   const addY=y;
+   paths.push(`M${axis} ${y+32} V${y+65}`);y+=65;
    const step=steps[position];
-   let summary;
+   let summary,channel='';
    if(phone){
     const firstLine=step.querySelector('[name=script]').value.trim().split('\n',1)[0];
     const ranged=step.querySelector('[data-phone-time-toggle]')?.checked;
@@ -28,10 +46,13 @@ function sequenceSceneMarkup(steps){
      <strong>☎ <span>Skrypt rozmowy</span> · ${position+1}</strong><span data-no-translate>${esc(firstLine.slice(0,100))}</span>`;
    }else{
     const day=Number(step.querySelector('[name=delay]').value)||0,previous=position?Number(steps[position-1].querySelector('[name=delay]').value)||0:0;
-    summary=`<small><span>Odczekaj</span> ${Math.max(0,day-previous)} <span>dni</span></small><strong>✉ <span>Wyślij email</span> · ${position+1}</strong><span data-no-translate>${esc(step.querySelector('[name=subject]').value)}</span>`;
+    channel=builderStepChannel(step);
+    const definition=sequenceChannels[channel],delay=Math.max(0,day-previous);
+    if(delay||position)html+=`<div class="sequence-wait" data-x="${axis+17}" data-y="${addY+40}">${delay?`<span>Odczekaj</span> ${delay} <span>${delay===1?'dzień':'dni'}</span>`:'Po poprzednim kroku'}</div>`;
+    summary=`<span class="sequence-channel-icon" aria-hidden="true">${definition.icon}</span><strong>${definition.action}</strong><span class="sequence-step-title" data-no-translate>${esc(step.querySelector('[name=subject]').value)}</span>`;
    }
-   html+=`<button type="button" class="sequence-node email-node ${position===builderSelectedStep?'selected':''}" data-x="780" data-y="${y}" data-flow-step="${position}">${summary}</button>`;
-   paths.push(`M900 ${y+95} V${y+130}`);y+=130;
+   html+=`<button type="button" class="sequence-node ${channel?'sequence-channel-node':'email-node'} ${position===builderSelectedStep?'selected':''}" data-channel="${channel}" data-x="${x}" data-y="${y}" data-flow-step="${position}">${summary}</button>`;
+   paths.push(`M${axis} ${y+95} V${y+130}`);y+=130;
   }
  }
  return {height:y+100,html:`<svg class="sequence-wires" width="1200" height="${y+100}" aria-hidden="true">${paths.map(d=>`<path d="${d}"/>`).join('')}</svg>`+html};
@@ -47,30 +68,49 @@ function insertSequenceCondition(position=sequenceInsertAt??document.querySelect
  persistBuilder();
  renderSequenceMap();openConditionPanel(position);
 }
-function insertSequenceStep(position){
+function insertSequenceStep(position,channel='email'){
  const phone=phoneSequenceEditor();
  if(phone)phone.insert(position);
- else insertSequenceEmail(position);
+ else insertBuilderSequenceStep(position,channel);
 }
-function insertSequenceEmail(position){
+function insertBuilderSequenceStep(position,channel){
  if(builderEditing?.protected_position!==null&&builderEditing?.protected_position!==undefined&&position<=builderEditing.protected_position)return toast('Wstaw nowe kroki po wysłanych wiadomościach.');
  const rows=[...document.querySelectorAll('#steps .step')];if(rows.length>=6)return toast('Maksymalnie 6 kroków');
  const previous=position?Number(rows[position-1].querySelector('[name=delay]').value)||0:-1;
  const day=Math.max(0,previous+(rows[position]?1:3)),shift=rows[position]?Math.max(0,day-Number(rows[position].querySelector('[name=delay]').value)+1):0;
  if(day>365||rows.some((row,index)=>index>=position&&Number(row.querySelector('[name=delay]').value)+shift>365))return toast('Dni sekwencji muszą mieścić się w zakresie 0–365.');
- addStep();const added=$('#steps').lastElementChild;
+ if(channel!=='manual')useIndividualChannels();
+ addStep(channel);const added=$('#steps').lastElementChild;
  if(rows[position])$('#steps').insertBefore(added,rows[position]);
  added.querySelector('[name=delay]').value=day;
  if(shift)for(const row of rows.slice(position))row.querySelector('[name=delay]').value=Number(row.querySelector('[name=delay]').value)+shift;
  for(const condition of builderConditions)if(condition.before_step>position)condition.before_step++;
- builderSelectedStep=position;sequenceInsertAt=position+1;decorateBuilderSteps();persistBuilder();
+ builderSelectedStep=position;sequenceInsertAt=position+1;decorateBuilderSteps();renderBuilderMaterials();persistBuilder();
 }
 function openSequenceInsert(button){
  sequenceInsertAt=Number(button.dataset.canvasAdd);$('#sequence-insert-menu')?.remove();
  const menu=document.createElement('div');menu.id='sequence-insert-menu';menu.className='sequence-insert-menu';menu.setAttribute('role','group');menu.setAttribute('aria-label',translateUiText('Dodaj krok'));
- menu.style.left='925px';menu.style.top=button.dataset.y+'px';
- menu.innerHTML=`<button type="button" class="secondary" data-sequence-insert="email">${phoneSequenceEditor()?'Skrypt rozmowy':'Wyślij email'}</button><button type="button" class="secondary" data-sequence-insert="condition">Warunek</button>`;
- button.after(menu);menu.querySelector('[data-sequence-insert=email]').onclick=()=>insertSequenceStep(sequenceInsertAt);menu.querySelector('[data-sequence-insert=condition]').onclick=()=>insertSequenceCondition(sequenceInsertAt);menu.querySelector('button').focus();syncLanguages();
+ menu.style.left=(Number(button.dataset.x)+41)+'px';menu.style.top=button.dataset.y+'px';
+ const choices=phoneSequenceEditor()?[['email','Skrypt rozmowy']]:
+  Object.entries(sequenceChannels).map(([key,definition])=>[key,definition.action]);
+ menu.innerHTML=[...choices,['condition','Warunek']].map(([key,label])=>
+  `<button type="button" class="secondary" data-sequence-insert="${key}">${label}</button>`).join('');
+ button.after(menu);
+ const viewport=button.closest('.sequence-viewport').getBoundingClientRect(),scale=sequenceCamera.scale;
+ menu.style.maxHeight=Math.max(0,(viewport.height-16)/scale)+'px';
+ menu.style.maxWidth=Math.max(0,(viewport.width-16)/scale)+'px';
+ const bounds=menu.getBoundingClientRect();
+ const moveY=Math.max(viewport.top+8-bounds.top,Math.min(0,viewport.bottom-8-bounds.bottom));
+ const moveX=Math.max(viewport.left+8-bounds.left,Math.min(0,viewport.right-8-bounds.right));
+ menu.style.top=(Number(button.dataset.y)+moveY/scale)+'px';
+ menu.style.left=(Number(button.dataset.x)+41+moveX/scale)+'px';
+ menu.addEventListener('wheel',event=>event.stopPropagation());
+ menu.querySelectorAll('[data-sequence-insert]').forEach(option=>option.onclick=()=>{
+  const type=option.dataset.sequenceInsert;
+  if(type==='condition')insertSequenceCondition(sequenceInsertAt);
+  else insertSequenceStep(sequenceInsertAt,type);
+ });
+ menu.querySelector('button').focus();syncLanguages();
  menu.onkeydown=event=>{if(event.key==='Escape'){menu.remove();button.focus()}};
 }
 function renderAssistantButtons(){

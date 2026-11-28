@@ -32,6 +32,10 @@ function shouldSimulateRequest(path,data){
   return true;
  }
  if(['contact/group','contact/tags','contact/status'].includes(path)&&state.contacts.some(c=>c.simulated&&c.id<0&&c.id===data?.id))return true;
+ if(['contacts/delete','contacts/restore'].includes(path)&&data?.id<0){
+  if(!monitoringSimulation)throw Error('Włącz symulację, aby zmieniać fikcyjne kontakty.');
+  return true;
+ }
  if(path==='prospecting/draft'&&String(data?.id).startsWith('sim-'))throw Error('Wyniki symulacji są fikcyjne. Nie można tworzyć z nich rzeczywistych kampanii.');
  return monitoringSimulation&&simulatedFetchPaths.has(path);
 }
@@ -74,7 +78,11 @@ async function loadAppState(epoch){
  }
  const results=fetchedSimulation(snapshot.seller_project.id),contactResults=simulationContactResults(snapshot.seller_project,snapshot.seller_projects);
  if(results){
-  const demoContacts=(contactResults.contacts||[]).filter(contact=>!snapshot.contacts.some(real=>real.email.toLowerCase()===contact.email.toLowerCase()));
+  snapshot.contact_trash||=[];
+  const savedEmails=new Set([...snapshot.contacts,...snapshot.contact_trash].map(contact=>contact.email.toLowerCase()));
+  const localContacts=(contactResults.contacts||[]).filter(contact=>!savedEmails.has(contact.email.toLowerCase()));
+  const demoContacts=localContacts.filter(contact=>contact.status!=='deleted');
+  snapshot.contact_trash.push(...localContacts.filter(contact=>contact.status==='deleted'));
   demoContacts.forEach(contact=>contact.tags=contactTags(contact));
   snapshot.contacts=[...demoContacts,...snapshot.contacts];snapshot.totals.contacts+=demoContacts.length;
   const knownTags=new Map((snapshot.contact_tags||[]).map(tag=>[tag.toLocaleLowerCase(),tag]));
@@ -136,6 +144,17 @@ async function simulationApi(path,data={}){
    contacts.push({id,name:person.name,email:person.email,role:person.role,company:search.company,notes:'Fikcyjny kontakt z symulacji.',status:'active',target_group:group,tags,simulated:true,research_data:person.attributes});added++;
   }
   result={added,existing,simulated:true};
+ }else if(path==='contacts/delete'||path==='contacts/restore'){
+  const contact=(contactResults.contacts||[]).find(row=>row.id===data.id);
+  if(!contact||data.project_id!==state.seller_project.id)throw Error('Nie znaleziono kontaktu z symulacji.');
+  if(path==='contacts/restore'&&contact.status==='deleted'){
+   contact.status=contact.status_before_delete;
+   delete contact.status_before_delete;
+  }else if(path==='contacts/delete'&&contact.status!=='deleted'){
+   contact.status_before_delete=contact.status;
+   contact.status='deleted';
+  }
+  result={ok:true,simulated:true};
  }else if(path==='contacts/tags/bulk'){
   const tags=contactTags(data.tags),contacts=(contactResults.contacts||[]).filter(contact=>data.ids.includes(contact.id));
   if(!tags.length||contacts.length!==new Set(data.ids).size)throw Error('Wybierz kontakty i co najmniej jeden tag.');

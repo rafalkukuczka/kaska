@@ -19,6 +19,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   });
   await page.locator('nav [data-view=campaigns]').click();await page.locator('[data-action=edit-campaign]').click();
   const title=page.locator('#builder-campaign-title'), name=page.locator('#build-name');
+  await name.waitFor();
   assert.deepEqual(await page.locator('.builder-progress .tab-step-number').allTextContents(),['1','2','3','4']);
   const longName='Oferta outsourcingu dla banków w USA i zespołów modernizujących aplikacje finansowe';
   await name.fill(longName);
@@ -47,10 +48,28 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await page.locator('#build-material-mode').selectOption('document');
   const outgoingRef='project:'+outgoing.documents.find(row=>row.name==='Outgoing.txt').digest;
   await page.locator('#builder-attachment').selectOption(outgoingRef);
+  await page.locator('[data-builder-step="2"]').click();
+  await page.locator('button[data-sequence-view=tree]').click();
+  await page.locator('[data-flow-step="1"]').click();
+  const followUp=page.locator('#steps [name=body]').last(), previousBody=await followUp.inputValue();
+  await followUp.fill('');
+  for(const action of ['save-draft','header-next']){
+   await page.locator('[data-builder-step="3"]').click();
+   await page.locator(`[data-builder=${action}]`).click();
+   await page.locator('#builder-submit-error').waitFor();
+   assert.match(await page.locator('#builder-submit-error').innerText(),/Krok 2.*Treść/);
+   assert.equal(await followUp.evaluate(field=>field===document.activeElement),true);
+  }
+  await followUp.fill(previousBody);
   await page.locator('[data-builder-step="0"]').click();
   await page.locator('#build-name').fill('Edited campaign');
   await page.locator('[data-builder=save-draft]').click();
   await page.waitForFunction(()=>view==='builder'&&builderStep===0&&state.campaigns[0].name==='Edited campaign');
+  const openSaved=page.locator('#builder-save-status').getByRole('link',{name:'Otwórz kampanię'});
+  assert.equal(await openSaved.getAttribute('href'),`#campaigns/${id}`);
+  await openSaved.click();
+  await page.getByRole('heading',{name:'Edited campaign',exact:true}).waitFor();
+  await page.locator('[data-action=edit-campaign]').click();
   await page.locator('[data-builder-step="3"]').click();
   assert.equal(await page.locator('[data-builder=header-next]').innerText(),'Przygotuj wiadomości');
   const launch=page.locator('[data-builder=launch]');

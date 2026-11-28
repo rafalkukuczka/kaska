@@ -30,16 +30,49 @@ const assert=require('node:assert/strict');
     assert.equal(await page.locator('.dashboard-stats').isVisible(),true);
     assert.equal(await page.evaluate(()=>typeof renderProspecting==='function'&&typeof renderContactsView==='function'),true);
     assert.equal(await page.evaluate(()=>normalizeWebsite('http://example.com/path')),'https://example.com/path');
+    for(const [route,heading] of [['#prospecting/kontakty','Narzędzia pozyskiwania'],['#companies','Firmy'],['#dashboard','Dashboard']]){
+      await page.goto('http://localhost:8788/'+route);
+      await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+      await page.locator('#content .topline [data-manual-contact-company], .dashboard-welcome [data-manual-contact-company]').click();
+      await page.locator('#contact-form #contact-intake-text').waitFor();
+      assert.equal(await page.locator('#new-contact-company').inputValue(),'');
+      if(route!=='#dashboard')await page.locator('#contact-form [data-contact-intake-cancel]').click();
+    }
+    await page.route('**/api/contacts/parse',route=>{
+      assert.match(route.request().postDataJSON().image,/^data:image\/jpeg;base64,/);
+      return route.fulfill({json:{fields:{name:'Dashboard QA',company:'Fixture Company'}}});
+    });
+    await page.locator('#contact-intake-text').evaluate(async input=>{
+      const image=await new Promise(resolve=>document.createElement('canvas').toBlob(resolve));
+      const clipboard=new DataTransfer();
+      clipboard.items.add(new File([image],'contact.png',{type:'image/png'}));
+      input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
+    });
+    await page.waitForFunction(()=>document.querySelector('#new-contact-company')?.value==='Fixture Company');
+    assert.equal(await page.locator('[data-contact-intake-image]').isVisible(),true);
+    await page.route('**/api/contacts/refresh',route=>{
+      const request=route.request().postDataJSON();
+      assert.equal(request.name,'Dashboard QA');
+      assert.equal(request.company,'Fixture Company');
+      assert.equal(request.email,'');
+      return route.fulfill({json:{fields:{email:'dashboard-qa@example.com',phone:'+49 (0)2203 / 297 11 10'},
+        sources:{email:'https://fixture.example/team',phone:'https://fixture.example/team'}}});
+    });
+    await page.getByRole('button',{name:'Zaktualizuj dane'}).click();
+    const suggestions=page.locator('[data-contact-refresh-result]');
+    await suggestions.getByRole('link',{name:'Źródło'}).first().waitFor();
+    assert.equal(await page.locator('#new-contact-email').inputValue(),'');
+    await suggestions.getByRole('button',{name:'Wstaw dane do formularza'}).click();
+    assert.equal(await page.locator('#new-contact-email').inputValue(),'dashboard-qa@example.com');
+    await page.unroute('**/api/contacts/refresh');
+    await page.getByRole('button',{name:'Zapisz kontakt'}).click();
+    await page.locator('#contact-form').waitFor({state:'hidden'});
+    await page.unroute('**/api/contacts/parse');
     await page.locator('#dashboard-audience').fill('Manufacturers operating in Poland');
     assert.equal(await page.locator('#dashboard-search-form button[type=submit]').isDisabled(),false);
 
     await page.locator('nav [data-view="contacts"]').click();
     await page.getByRole('heading',{name:'Kontakty',exact:true}).waitFor();
-    await page.getByRole('button',{name:'Dodaj kontakt'}).click();
-    await page.locator('#contact-form [name="name"]').fill('Dashboard QA');
-    await page.locator('#contact-form [name="email"]').fill('dashboard-qa@example.com');
-    await page.locator('#contact-form [name="phone"]').fill('+49 (0)2203 / 297 11 10');
-    await page.getByRole('button',{name:'Zapisz kontakt'}).click();
     await page.getByRole('cell',{name:'Dashboard QA dashboard-qa@example.com'}).waitFor();
     const contactRow=page.getByRole('row',{name:/dashboard-qa@example.com/});
     assert.equal(await contactRow.getByRole('link',{name:'+49 (0)2203 / 297 11 10'}).getAttribute('href'),'tel:+4922032971110');
@@ -59,7 +92,34 @@ const assert=require('node:assert/strict');
     await editedRow.getByText('Hunter Fixture',{exact:false}).waitFor();
     await editedRow.getByRole('button',{name:'Edytuj kontakt'}).click();
     assert.equal(await edit.locator('[name=notes]').inputValue(),'Zweryfikowano ręcznie');
-    await edit.getByRole('button',{name:'Anuluj'}).click();
+    const dialog=page.locator('#modal');
+    await edit.getByRole('button',{name:'Usuń kontakt'}).click();
+    await dialog.getByRole('heading',{name:'Usunąć kontakt?'}).waitFor();
+    await dialog.getByRole('button',{name:'Anuluj'}).click();
+    await editedRow.waitFor();
+    await editedRow.getByRole('button',{name:'Usuń kontakt'}).click();
+    await dialog.getByRole('button',{name:'Usuń kontakt'}).click();
+    await editedRow.waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'Kosz',exact:true}).click();
+    await dialog.getByText(/updated-qa@example.com/).waitFor();
+    await dialog.getByRole('button',{name:'Przywróć'}).click();
+    await editedRow.waitFor();
+    await dialog.getByText('Kosz jest pusty.').waitFor();
+    await page.keyboard.press('Escape');
+
+    await page.locator('nav [data-view="companies"]').click();
+    const companyRow=page.getByRole('row',{name:/Hunter Fixture/});
+    await companyRow.getByRole('button',{name:'Hunter Fixture'}).click();
+    await dialog.getByRole('button',{name:'Usuń firmę'}).click();
+    await dialog.getByRole('heading',{name:'Usunąć firmę?'}).waitFor();
+    await dialog.getByRole('button',{name:'Usuń firmę'}).click();
+    await companyRow.waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'Kosz',exact:true}).click();
+    await dialog.getByText('Hunter Fixture',{exact:true}).waitFor();
+    await dialog.getByRole('button',{name:'Przywróć'}).click();
+    await companyRow.waitFor();
+    await dialog.getByText('Kosz jest pusty.').waitFor();
+    await page.keyboard.press('Escape');
 
     await page.locator('nav [data-view="campaigns"]').click();
     await page.getByRole('heading',{name:'Kampanie',exact:true}).waitFor();

@@ -25,8 +25,11 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   assert.equal(await page.locator('.campaign-person').count(),9);
   assert.deepEqual(await page.locator('.campaign-tabs .tab-step-number').allTextContents(),['1','2','3','4']);
   assert.equal(await page.locator('#campaign-messages').isVisible(),false);
+  await page.locator('[data-campaign-tab=sequence]').click();
   await page.locator('#campaign-workspace-header [data-action=prepare]').click();
   await page.waitForFunction(()=>campaignWorkspace(selectedCampaign).data?.summary.messages===18&&!campaignWorkspace(selectedCampaign).loading);
+  assert.equal(await page.locator('#campaign-messages').isVisible(),true);
+  await page.locator('[data-campaign-tab=recipients]').click();
   assert.equal(await page.locator('.campaign-person').count(),9);
   await page.locator('.campaign-person>summary').first().click();
   assert.equal(await page.locator('.campaign-person[open] .campaign-person-message').count(),2);
@@ -197,6 +200,24 @@ c.execute("UPDATE campaigns SET status='paused' WHERE id=?",(cid,));c.commit()
   await page.locator('[data-builder=launch]').click();
   await page.locator('[data-confirm-linkedin-start]').waitFor();
   await page.locator('#modal-content .secondary.close').click();
+  await page.locator('[data-builder=exit]').click();
+  await page.locator('[data-open-campaign-calendar]').click();
+  await page.waitForFunction(id=>campaignCalendar().data?.events.some(event=>event.campaign_id===id),classicId);
+  assert.deepEqual(await page.evaluate(()=>campaignCalendar().campaignIds),[classicId]);
+  assert.equal(await page.locator('.campaign-calendar-events a').first().innerText(),'LinkedIn Classic test');
+  const otherId=await page.evaluate(()=>state.campaigns.find(c=>c.name==='Other LinkedIn campaign').id);
+  await page.locator('.campaign-calendar-filter summary').click();
+  await page.locator(`[data-calendar-campaign="${otherId}"]`).check();
+  await page.waitForFunction(id=>campaignCalendar().data?.events.some(event=>event.campaign_id===id),otherId);
+  assert.deepEqual(await page.evaluate(()=>[...new Set(campaignCalendar().data.events.map(event=>event.campaign_id))].sort()),[otherId,classicId].sort());
+  await page.locator('.campaign-calendar-filter summary').click();
+  await page.locator('[data-calendar-month="1"]').click();
+  await page.waitForFunction(()=>campaignCalendar().data?.day===campaignCalendar().day);
+  assert.equal(await page.locator('.campaign-calendar-events li').count(),0);
+  await page.locator('[data-calendar-today]').click();
+  await page.locator('.campaign-calendar-events li').first().waitFor();
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
   assert.deepEqual(errors,[]);
   console.log('Campaign workspace QA passed: 9 unique recipients / 18 messages, staged actions, grouped preview, four tabs, results from real data, paging, retry, keyboard navigation, English, mobile and project isolation; no sends.');
  }finally{if(browser)await browser.close();server.kill()}

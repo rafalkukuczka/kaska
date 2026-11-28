@@ -32,13 +32,15 @@ def ready(url):
             raise RuntimeError('Port jest zajęty przez inną aplikację.') from None
         if not isinstance(data,dict) or 'seller_project' not in data or 'campaigns' not in data:
             raise RuntimeError('Port jest zajęty przez inną aplikację.')
-        for path, marker in (('/contacts.js','function renderContactsView'),('/prospecting-ui.js','function finishProspectDraft')):
+        for path, marker in (('/contacts.js','function renderContactsView'),
+                             ('/prospecting-ui.js','function finishProspectDraft'),
+                             ('/campaign-calendar.js','function renderCampaignCalendar')):
             try:
                 with urllib.request.urlopen(url+path, timeout=2) as response:
                     source=response.read().decode('utf-8')
             except urllib.error.HTTPError as error:
                 if error.code == 404:
-                    raise RuntimeError('Uruchomiona Kaśka działa na starszym kodzie. Zamknij jej proces i uruchom ponownie, aby załadować dashboard.') from None
+                    raise RuntimeError('Uruchomiona Kaśka działa na starszym kodzie. Zamknij jej proces i uruchom ponownie, aby wczytać zmiany.') from None
                 raise RuntimeError('Nie można sprawdzić zgodności uruchomionej Kaśki.') from None
             if marker not in source:
                 raise RuntimeError('Uruchomiona Kaśka ma niezgodną wersję interfejsu. Zamknij jej proces i uruchom ponownie.')

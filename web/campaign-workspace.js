@@ -67,16 +67,31 @@ function campaignMainAction(c,w,summary){
   return start+(c.status==='paused'?resumePaused:'');
  }
  const pending=[...backgroundRequests.values()].some(request=>['campaign/prepare','campaign/status','campaign/update','campaign/restart'].includes(request.path));
+ const mixed=c.channel==='mixed'&&!monitoringSimulation;
  const disabled=pending||(c.status!=='active'&&(!summary||w.loading||!!w.error||w.data.revision!==c.revision));
  const button=(label,attrs)=>`<button type="button" class="primary" ${attrs} ${disabled?'disabled':''}>${label}</button>`;
  if(summary?.restartable)return campaignRestartButton(c.id,disabled);
- if(c.status==='active')return button(monitoringSimulation?'Wstrzymaj symulację':'Wstrzymaj wysyłkę',`data-action="campaign-status" data-id="${c.id}" data-status="paused"`);
+ if(c.status==='active')return button(monitoringSimulation?'Wstrzymaj symulację':mixed?'Wstrzymaj sekwencję':'Wstrzymaj wysyłkę',
+  mixed&&c.has_manual_steps?'data-manual-queue-command="pause"':`data-action="campaign-status" data-id="${c.id}" data-status="paused"`);
  if(!summary)return button('Wczytuję kampanię…','');
  if(!summary.messages)return button('Przygotuj wiadomości',`data-action="prepare" data-id="${c.id}"`);
  if(!(summary.counts.queued||summary.counts.sending))return '<span class="badge gray">Brak wiadomości do wysłania</span>';
  if(c.status!=='paused'&&!campaignHasReview(w))return button('Sprawdź wiadomości','data-campaign-review');
- return button(monitoringSimulation?'Symuluj wysyłkę':c.status==='paused'?'Wznów wysyłkę':'Uruchom wysyłkę',`data-action="campaign-status" data-id="${c.id}" data-status="active"`);
+ const launch=mixed?(c.status==='paused'?'Wznów sekwencję':'Uruchom sekwencję'):(c.status==='paused'?'Wznów wysyłkę':'Uruchom wysyłkę');
+ return button(monitoringSimulation?'Symuluj wysyłkę':launch,`data-action="campaign-status" data-id="${c.id}" data-status="active"`);
 }
+async function prepareCampaignMessages(id){
+ const workspace=campaignWorkspace(id);
+ toast(translateUiText('Przygotowuję wiadomości. Przy użyciu AI może to potrwać kilka minut.'));
+ await api('campaign/prepare',{id});
+ if(view==='campaigns'&&selectedCampaign===id&&campaignWorkspace(id)===workspace){
+  workspace.tab='messages';
+  workspace.awaitReview=false;
+ }
+ await refresh();
+ toast(translateUiText('Wiadomości gotowe do sprawdzenia'));
+}
+
 function campaignRestartButton(id,disabled=false){
  return `<button type="button" class="primary" data-campaign-restart="${id}" ${disabled?'disabled':''}>Uruchom ponownie</button>`;
 }
@@ -104,7 +119,7 @@ function campaignReprepareButton(id,style){
 }
 function confirmCampaignReprepare(id){
  const campaign=state.campaigns.find(c=>c.id===id);if(!campaign)return;
- const projectId=state.seller_project.id,active=campaign.status==='active',manual=!monitoringSimulation&&campaign.channel==='manual';
+ const projectId=state.seller_project.id,active=campaign.status==='active',manual=!monitoringSimulation&&(campaign.channel==='manual'||campaign.has_manual_steps);
  modal(`<h2>Przygotować wiadomości ponownie?</h2>
   <p data-no-translate>${esc(campaign.name)}</p>
   <p>Nowe szkice zastąpią treść oczekujących wiadomości. Historia wysyłek zostanie zachowana.</p>
@@ -137,7 +152,7 @@ function renderCampaignWorkspaceHeader(c,w,data){
  const root=$('#campaign-workspace-header');if(!root)return;
  const summary=data?.summary;
  const active=!monitoringSimulation&&c.channel==='manual'?manualQueueActive(w):c.status==='active';
- root.innerHTML=`<div class="topline campaign-workspace-top"><div><p class="section-label">KAMPANIA</p><h1 data-no-translate>${esc(c.name)}</h1><p class="muted" data-no-translate>${esc(c.audience||campaignAudience(c))}</p></div><div class="actions campaign-workspace-actions">${campaignMainAction(c,w,summary)}<button type="button" class="secondary" data-action="edit-campaign" data-id="${c.id}">Edytuj kampanię</button><details class="campaign-more"><summary aria-label="${esc(translateUiText('Więcej działań'))}">⋯</summary><div>${summary?.messages?campaignReprepareButton(c.id,'link'):''}<button type="button" class="link danger" data-action="delete-campaign" data-id="${c.id}">Usuń kampanię</button></div></details></div></div><div class="campaign-summary" aria-label="${esc(translateUiText('Podsumowanie kampanii'))}">${[['Odbiorcy',summary?.recipients],['Kroki',summary?.steps],['Wiadomości',summary?.messages]].map(([label,count])=>`<div><strong data-campaign-summary="${label}">${count??'—'}</strong><span>${label}</span></div>`).join('')}<div class="campaign-state"><span class="campaign-state-dot ${active?'active':''}"></span><strong ${c.channel==='manual'?'data-manual-workspace-status':''}>${campaignWorkspaceStatus(c,w,summary,data?.delivery)}</strong>${monitoringSimulation?'<small>Symulacja</small>':''}</div></div>${renderCampaignDelivery(data)}${summary&&!summary.messages&&summary.recipients?'<p class="campaign-next-step">Kontakty są wybrane. Przygotuj wiadomości, aby sprawdzić treść i uruchomić kampanię.</p>':''}`;
+ root.innerHTML=`<div class="topline campaign-workspace-top"><div><p class="section-label">KAMPANIA</p><h1 data-no-translate>${esc(c.name)}</h1><p class="muted" data-no-translate>${esc(c.audience||campaignAudience(c))}</p></div><div class="actions campaign-workspace-actions">${campaignMainAction(c,w,summary)}<button type="button" class="secondary" data-open-campaign-calendar="${c.id}">Kalendarz</button><button type="button" class="secondary" data-action="edit-campaign" data-id="${c.id}">Edytuj kampanię</button><details class="campaign-more"><summary aria-label="${esc(translateUiText('Więcej działań'))}">⋯</summary><div>${summary?.messages?campaignReprepareButton(c.id,'link'):''}<button type="button" class="link danger" data-action="delete-campaign" data-id="${c.id}">Usuń kampanię</button></div></details></div></div><div class="campaign-summary" aria-label="${esc(translateUiText('Podsumowanie kampanii'))}">${[['Odbiorcy',summary?.recipients],['Kroki',summary?.steps],['Wiadomości',summary?.messages]].map(([label,count])=>`<div><strong data-campaign-summary="${label}">${count??'—'}</strong><span>${label}</span></div>`).join('')}<div class="campaign-state"><span class="campaign-state-dot ${active?'active':''}"></span><strong ${c.channel==='manual'?'data-manual-workspace-status':''}>${campaignWorkspaceStatus(c,w,summary,data?.delivery)}</strong>${monitoringSimulation?'<small>Symulacja</small>':''}</div></div>${c.channel==='mixed'&&!monitoringSimulation&&c.status==='active'&&data?.steps.some(step=>step.channel==='linkedin')?`<div class="actions"><button type="button" class="secondary" data-mixed-linkedin="${c.id}">Otwórz kolejkę LinkedIn</button></div>`:''}${renderCampaignDelivery(data)}${summary&&!summary.messages&&summary.recipients?'<p class="campaign-next-step">Kontakty są wybrane. Przygotuj wiadomości, aby sprawdzić treść i uruchomić kampanię.</p>':''}`;
 }
 function renderCampaignDelivery(data){
  if(!data?.delivery||monitoringSimulation)return '';
@@ -151,7 +166,7 @@ function campaignRecipientPagination(w,total,scope='recipient'){
 function renderCampaignRecipients(w,data){
  const root=$('#campaign-recipients');if(!root)return;
  if(!data){root.innerHTML='<p class="hint" role="status">Wczytuję odbiorców…</p>';return}
- root.innerHTML=`<div class="panel-head"><h2>Odbiorcy <span class="badge gray">${data.total}</span></h2><button type="button" class="secondary" data-campaign-recipient-add>Dodaj do kampanii</button></div>${campaignRecipientPagination(w,data.total)}<div class="campaign-people">${data.recipients.map(person=>`<details class="campaign-person" data-campaign-person="${person.id}" ${w.open.has(person.id)?'open':''}><summary><span class="campaign-person-chevron" aria-hidden="true">›</span><div class="campaign-person-identity"><strong data-no-translate>${esc(person.name)}</strong><small data-no-translate>${esc(person.email)}</small></div><div class="campaign-person-company" data-no-translate>${esc(person.company)}<small>${esc(person.role)}</small></div><span class="badge gray">${person.messages.length} <span>wiadomości</span></span>${badge(person.status)}</summary><div class="campaign-person-body"><div class="campaign-person-tags" data-no-translate>${person.tags.map(tag=>`<span class="badge gray">${esc(tag)}</span>`).join(' ')}</div>${person.messages.length?person.messages.map(message=>`<article class="campaign-person-message"><div><small><span>Krok</span> ${message.position+1}</small><strong data-no-translate>${esc(message.subject)}</strong><button type="button" class="link" data-action="message" data-id="${message.id}">Podgląd / edycja</button></div>${messageDeliveryProgress(message)}</article>`).join(''):'<p class="hint">Wiadomości dla tego odbiorcy nie zostały jeszcze przygotowane.</p>'}<div class="actions"><button type="button" class="link danger" data-campaign-recipient-remove="${person.id}">Usuń z kampanii</button></div></div></details>`).join('')||empty('Brak pasujących odbiorców','Sprawdź tagi, statusy kontaktów i warunki kampanii.')}</div>`;
+ root.innerHTML=`<div class="panel-head"><h2>Odbiorcy <span class="badge gray">${data.total}</span></h2><button type="button" class="secondary" data-campaign-recipient-add>Dodaj do kampanii</button></div>${campaignRecipientPagination(w,data.total)}<div class="campaign-people">${data.recipients.map(person=>`<details class="campaign-person" data-campaign-person="${person.id}" ${w.open.has(person.id)?'open':''}><summary><span class="campaign-person-chevron" aria-hidden="true">›</span><div class="campaign-person-identity"><strong data-no-translate>${esc(person.name)}</strong><small data-no-translate>${esc(person.email)}</small></div><div class="campaign-person-company" data-no-translate>${esc(person.company)}<small>${esc(person.role)}</small></div><span class="badge gray">${person.messages.length} <span>wiadomości</span></span>${badge(person.status)}</summary><div class="campaign-person-body"><div class="campaign-person-tags" data-no-translate>${person.tags.map(tag=>`<span class="badge gray">${esc(tag)}</span>`).join(' ')}</div>${person.messages.length?person.messages.map(message=>`<article class="campaign-person-message"><div><small><span>Krok</span> ${message.position+1}${campaignMessageChannel(message)}</small><strong data-no-translate>${esc(message.subject)}</strong><button type="button" class="link" data-action="message" data-id="${message.id}">Podgląd / edycja</button></div>${messageDeliveryProgress(message)}${campaignCallAction(message)}</article>`).join(''):'<p class="hint">Wiadomości dla tego odbiorcy nie zostały jeszcze przygotowane.</p>'}<div class="actions"><button type="button" class="link danger" data-campaign-recipient-remove="${person.id}">Usuń z kampanii</button></div></div></details>`).join('')||empty('Brak pasujących odbiorców','Sprawdź tagi, statusy kontaktów i warunki kampanii.')}</div>`;
 }
 function renderCampaignSequence(c,data){
  const root=$('#campaign-sequence');if(!root)return;
@@ -159,15 +174,17 @@ function renderCampaignSequence(c,data){
  const signature=JSON.stringify([data.steps,data.conditions,c.offer,c.audience,c.audience_tags]);if(root.dataset.signature===signature)return;root.dataset.signature=signature;
  const rules=position=>data.conditions.filter(rule=>rule.before_step===position||(position===0&&rule.before_step===undefined));
  const conditionBlock=position=>rules(position).length?`<div class="campaign-sequence-condition"><strong>Warunek</strong>${rules(position).map(rule=>`<p><span>${esc(conditionFields[rule.field]||rule.field)}</span> · <span>${esc(conditionOps[rule.operator]||rule.operator)}</span> <span data-no-translate>${esc(rule.value)}</span></p>`).join('')}<small>Tak: następny krok · Nie: pomiń odbiorcę</small></div>`:'';
- root.innerHTML=`<h2>Sekwencja</h2><div class="campaign-sequence-timeline">${data.steps.map((step,index)=>`${conditionBlock(index)}<details class="campaign-sequence-step"><summary><span class="campaign-step-number">${index+1}</span><div><strong data-no-translate>${esc(step.subject)}</strong><small><span>Dzień wysyłki</span>: ${step.delay_days}</small></div></summary><p class="message" data-no-translate>${esc(step.body)}</p></details>`).join('')}${conditionBlock(data.steps.length)}</div><details class="campaign-offer"><summary>Oferta i odbiorcy</summary><p data-no-translate>${esc(c.offer)}</p><p data-no-translate>${esc(campaignAudience(c))}</p></details>`;
+ root.innerHTML=`<h2>Sekwencja</h2><div class="campaign-sequence-timeline">${data.steps.map((step,index)=>`${conditionBlock(index)}<details class="campaign-sequence-step"><summary><span class="campaign-step-number">${index+1}</span><div><strong data-no-translate>${esc(step.subject)}</strong><small><span>${step.channel?esc(translateUiText(sequenceChannels[step.channel].action)):'Dzień wysyłki'}</span>: ${step.delay_days}</small></div></summary><p class="message" data-no-translate>${esc(step.body)}</p></details>`).join('')}${conditionBlock(data.steps.length)}</div><details class="campaign-offer"><summary>Oferta i odbiorcy</summary><p data-no-translate>${esc(c.offer)}</p><p data-no-translate>${esc(campaignAudience(c))}</p></details>`;
 }
 function renderCampaignResults(data){
  const root=$('#campaign-results');if(!root)return;
  if(!data){root.innerHTML='<p class="hint">Wczytuję wyniki…</p>';return}
  const s=data.summary,rate=s.contacted?Math.round(s.replied/s.contacted*1000)/10:null;
- const metrics=[['Wysłane wiadomości',s.sent],['Osoby, do których wysłano',s.contacted],['Odpowiedzi',s.replies],
+ const mixed=data.steps.some(step=>step.channel);
+ const metrics=[[mixed?'Wykonane kroki':'Wysłane wiadomości',s.sent],[mixed?'Obsłużeni odbiorcy':'Osoby, do których wysłano',s.contacted],['Odpowiedzi',s.replies],
   ['Wskaźnik odpowiedzi',rate===null?'—':rate+'%']];
- const statuses=[['queued','Oczekuje na wysyłkę'],['sending','Wysyłanie'],['sent','Wysłano'],['cancelled','Zatrzymano'],['uncertain','Wymaga uwagi']];
+ const statuses=[['queued',mixed?'W kolejce':'Oczekuje na wysyłkę'],['sending','Wysyłanie'],['sent',mixed?'Wykonano':'Wysłano'],['cancelled','Zatrzymano'],['uncertain','Wymaga uwagi']];
+ if(mixed)statuses.push(['skipped','Pominięto']);
  root.innerHTML=`<h2>Wyniki kampanii</h2>
  ${monitoringSimulation?'<span class="badge warn">Symulacja</span>':''}
  <div class="campaign-result-metrics">${metrics.map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>
@@ -211,7 +228,7 @@ function confirmManualQueueStart(campaign,data,command,onStart){
    if(headless&&(await api('manual-interaction/headless',{method:'login-status'})).open){
     throw Error('Zamknij okno logowania headless i spróbuj ponownie.');
    }
-   await api('campaign/status',{id:campaign.id,status:'active',fingerprint:data.fingerprint});
+   if(campaign.channel!=='mixed')await api('campaign/status',{id:campaign.id,status:'active',fingerprint:data.fingerprint});
    if(epoch!==simulationEpoch)throw Error('Zmieniono tryb aplikacji. Odśwież dane.');
    await manualQueueAction(command,campaign.id);
    onStart?.();
@@ -251,6 +268,11 @@ async function showCampaignPreflight(id,command='start',{onStart}={}){
   confirmManualQueueStart(campaign,data,command,onStart);
   return;
  }
+ if(command==='mixed-manual-start'){
+  if(campaign.channel!=='mixed'||!campaign.has_manual_steps||campaign.status!=='active')throw Error('Najpierw uruchom sekwencję kampanii.');
+  confirmManualQueueStart(campaign,data,'start',onStart);
+  return;
+ }
  if(campaign.channel==='linkedin'){
   if(!data.summary.counts.queued)throw Error('Brak wiadomości do wysłania');
   modal(`<h2>Kolejka LinkedIn</h2><p data-no-translate>${esc(campaign.name)}</p>
@@ -269,8 +291,9 @@ async function showCampaignPreflight(id,command='start',{onStart}={}){
   return;
  }
  const missingAttachment=campaign.material_mode==='document'&&!data.attachment_name;
- const blocked=!state.integrations.smtp||!data.summary.counts.queued||data.summary.counts.uncertain||missingAttachment;
- modal(`<h2>Sprawdź przed wysyłką</h2><p data-no-translate>${esc(campaign.name)}</p><dl class="preflight-summary"><dt>Nadawca</dt><dd data-no-translate>${esc(state.integrations.sender_name||'')} &lt;${esc(state.integrations.sender||'')}&gt;</dd><dt>Odbiorcy z wiadomościami</dt><dd>${data.summary.prepared_recipients}</dd><dt>Oczekujące wiadomości</dt><dd>${data.summary.counts.queued||0}</dd><dt>Pomijane lub zatrzymane wiadomości</dt><dd>${data.summary.counts.cancelled||0}</dd><dt>Limit dzienny / odstęp</dt><dd>${data.delivery.daily_limit} / ${data.delivery.interval_seconds} <span>sekund</span></dd></dl><h3>Harmonogram sekwencji</h3>${data.steps.map(step=>`<p><span>Dzień wysyłki</span> ${step.delay_days}: <span data-no-translate>${esc(step.subject)}</span></p>`).join('')}<p class="hint">Terminy kolejnych kroków liczone są od faktycznej wysyłki poprzedniej wiadomości. Limity obejmują wszystkie projekty.</p><details><summary>Przykładowe wiadomości</summary>${data.recipients.slice(0,3).flatMap(person=>person.messages.slice(0,1).map(message=>`<article class="preflight-message"><strong data-no-translate>${esc(person.email)} · ${esc(message.subject)}</strong><p class="message" data-no-translate>${esc(message.body)}</p></article>`)).join('')}</details>${!state.integrations.smtp?'<p class="error">Podłącz pocztę w Integracjach.</p>':''}${data.summary.counts.uncertain?'<p class="error">Sprawdź niepotwierdzone wysyłki w skrzynce przed wznowieniem.</p>':''}<p class="hint">Sprawdź poprawność adresów, treści i wybranych odbiorców. Odpowiedzi zatrzymują dalsze kroki.</p><p class="error" role="alert" data-preflight-error></p><div class="actions"><button type="button" class="primary" data-confirm-send ${blocked?'disabled':''}>Potwierdź i uruchom wysyłkę</button><button type="button" class="secondary close">Anuluj</button></div>`);
+ const requiresSmtp=campaign.channel==='email'||(campaign.channel==='mixed'&&data.steps.some(step=>step.channel==='email'));
+ const blocked=(requiresSmtp&&!state.integrations.smtp)||!data.summary.counts.queued||data.summary.counts.uncertain||missingAttachment;
+ modal(`<h2>Sprawdź przed wysyłką</h2><p data-no-translate>${esc(campaign.name)}</p><dl class="preflight-summary"><dt>Nadawca</dt><dd data-no-translate>${esc(state.integrations.sender_name||'')} &lt;${esc(state.integrations.sender||'')}&gt;</dd><dt>Odbiorcy z wiadomościami</dt><dd>${data.summary.prepared_recipients}</dd><dt>Oczekujące wiadomości</dt><dd>${data.summary.counts.queued||0}</dd><dt>Pomijane lub zatrzymane wiadomości</dt><dd>${data.summary.counts.cancelled||0}</dd><dt>Limit dzienny / odstęp</dt><dd>${data.delivery.daily_limit} / ${data.delivery.interval_seconds} <span>sekund</span></dd></dl><h3>Harmonogram sekwencji</h3>${data.steps.map(step=>`<p><span>${step.channel?esc(translateUiText(sequenceChannels[step.channel].action)):'Dzień wysyłki'}</span> ${step.delay_days}: <span data-no-translate>${esc(step.subject)}</span></p>`).join('')}<p class="hint">Terminy kolejnych kroków liczone są od faktycznej wysyłki poprzedniej wiadomości. Limity obejmują wszystkie projekty.</p><details><summary>Przykładowe wiadomości</summary>${data.recipients.slice(0,3).flatMap(person=>person.messages.slice(0,1).map(message=>`<article class="preflight-message"><strong data-no-translate>${esc(person.email)} · ${esc(message.subject)}</strong><p class="message" data-no-translate>${esc(message.body)}</p></article>`)).join('')}</details>${requiresSmtp&&!state.integrations.smtp?'<p class="error">Podłącz pocztę w Integracjach.</p>':''}${campaign.channel==='mixed'?'<p class="hint">Wiadomości LinkedIn wymagają ręcznego potwierdzenia w Outreach. Gotowe telefony pojawią się w Wiadomościach kampanii.</p>':''}${data.summary.counts.uncertain?'<p class="error">Sprawdź niepotwierdzone wysyłki w skrzynce przed wznowieniem.</p>':''}<p class="hint">Sprawdź poprawność adresów, treści i wybranych odbiorców. Odpowiedzi zatrzymują dalsze kroki.</p><p class="error" role="alert" data-preflight-error></p><div class="actions"><button type="button" class="primary" data-confirm-send ${blocked?'disabled':''}>Potwierdź i uruchom wysyłkę</button><button type="button" class="secondary close">Anuluj</button></div>`);
  if(onStart)$('[data-preflight-error]').insertAdjacentHTML('beforebegin',launchSavedCampaignNote);
  if(data.attachment_name)$('.preflight-summary').insertAdjacentHTML('beforeend',
   `<dt>Załącznik w pierwszym e-mailu</dt><dd>${offerDocumentLink(data.attachment_name,{project_id:projectId,campaign_id:id})}</dd>`);
@@ -528,6 +551,10 @@ setInterval(()=>{
 document.addEventListener('click',event=>{
  const restart=event.target.closest('[data-campaign-restart]');
  if(restart){confirmCampaignRestart(Number(restart.dataset.campaignRestart));return}
+ const mixedLinkedIn=event.target.closest('[data-mixed-linkedin]');
+ if(mixedLinkedIn){void run(mixedLinkedIn,()=>requestManualQueue('open-linkedin',Number(mixedLinkedIn.dataset.mixedLinkedin)));return}
+ const mixedManual=event.target.closest('[data-mixed-manual-start]');
+ if(mixedManual){void run(mixedManual,()=>showCampaignPreflight(Number(mixedManual.dataset.mixedManualStart),'mixed-manual-start'));return}
  const classic=event.target.closest('[data-linkedin-campaign-start]');
  if(classic){void run(classic,()=>showCampaignPreflight(Number(classic.dataset.linkedinCampaignStart)));return}
  const reprepare=event.target.closest('[data-campaign-reprepare]');
@@ -549,8 +576,8 @@ document.addEventListener('click',event=>{
 });
 function renderCampaignWorkspace(c){
  const w=campaignWorkspace(c.id),data=campaignWorkspaceData(w);
- const manual=!monitoringSimulation&&c.channel==='manual';
- if(manual&&$('#campaign-manual-queue')?.dataset.workspaceKey===w.key){
+ const manual=!monitoringSimulation&&(c.channel==='manual'||c.has_manual_steps);
+ if(c.channel==='manual'&&manual&&$('#campaign-manual-queue')?.dataset.workspaceKey===w.key){
   const messages=campaignMessagePage(c.id);
   if(!messages.loading&&!messages.polling&&!messages.busy)void loadCampaignMessages(c.id,{silent:true});
   else void loadCampaignWorkspace(c.id);
@@ -567,6 +594,7 @@ function renderCampaignWorkspace(c){
    ${tab==='manual-queue'?`
     <div class="panel-head manual-queue-header">
      <h2>${label}</h2>
+     ${c.channel==='mixed'&&c.status==='active'?`<button type="button" class="secondary" data-mixed-manual-start="${c.id}">Uruchom gotowe zadania</button>`:''}
      <div class="manual-queue-layout" role="group" aria-label="${esc(translateUiText('Widok kolejki'))}">
       <button type="button" class="secondary" data-manual-queue-layout="list">Lista</button>
       <button type="button" class="secondary" data-manual-queue-layout="tiles">Kafelki</button>
@@ -618,7 +646,8 @@ async function changeCampaignRecipient(w,contactId,action){
    simulation.replies=simulation.replies.filter(reply=>reply.contact_id!==contactId);
    saveSimulationResults();
   }
-  if(!monitoringSimulation&&state.campaigns.find(c=>c.id===w.id)?.channel==='manual'){
+  const campaign=state.campaigns.find(c=>c.id===w.id);
+  if(!monitoringSimulation&&(campaign?.channel==='manual'||campaign?.has_manual_steps)){
    void requestManualQueue('sync-removed',w.id).then(result=>renderManualQueueRuns(w.id,result.runs)).catch(()=>{});
   }
  }

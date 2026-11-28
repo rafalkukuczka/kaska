@@ -24,7 +24,7 @@ def require_campaign(c, campaign_id, project_id=None):
 
 
 def guard_request(c,path,item):
-    if path.startswith('/api/campaign/') and path!='/api/campaign/preview':
+    if path.startswith('/api/campaign/') and path not in ('/api/campaign/preview','/api/campaign/call'):
         require_campaign(c,item.get('campaign_id') if path=='/api/campaign/messages/delete' else item.get('id'))
     if path=='/api/message':
         row=c.execute('SELECT campaign_id FROM messages WHERE id=?',(int(item['id']),)).fetchone()

@@ -1,5 +1,7 @@
 import json
+import io
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch,Mock
 import launch
 
@@ -22,3 +24,14 @@ class LaunchTests(unittest.TestCase):
         manager=Mock();manager.__enter__=Mock(return_value=response);manager.__exit__=Mock(return_value=False)
         with patch('launch.urllib.request.urlopen',return_value=manager):
             with self.assertRaises(RuntimeError):launch.ready('http://localhost:8787')
+
+    def test_stale_server_missing_calendar_is_rejected(self):
+        responses = [
+            io.BytesIO(b'{"seller_project":{},"campaigns":[]}'),
+            io.BytesIO(b'function renderContactsView() {}'),
+            io.BytesIO(b'function finishProspectDraft() {}'),
+            HTTPError('http://localhost:8787/campaign-calendar.js',404,'Not found',None,None),
+        ]
+        with patch('launch.urllib.request.urlopen',side_effect=responses):
+            with self.assertRaisesRegex(RuntimeError,'starszym kodzie'):
+                launch.ready('http://localhost:8787')

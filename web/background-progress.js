@@ -9,6 +9,7 @@ const backgroundLabels={
  'campaign/messages/delete':'Usuwanie wiadomości',
  'contacts/tags/bulk':'Przypisywanie tagów do kontaktów',
  'contacts/parse':'Rozdzielanie danych kontaktu',
+ 'contacts/refresh':'Wyszukiwanie aktualnych danych kontaktu',
  'discover/contacts/search':'Wyszukiwanie kontaktów firmy', 'discover/contacts/add':'Dodawanie kontaktów do grupy', 'discover/contacts/add-simulation':'Zapisywanie kontaktów z symulacji',
  'lead-search/contact-search':'Wyszukiwanie kontaktów firmy', 'lead-search/contact-add':'Zapisywanie kontaktów',
  'contact/group':'Zapisywanie grupy kontaktu',

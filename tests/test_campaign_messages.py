@@ -58,6 +58,7 @@ class MessageTests(unittest.TestCase):
         result=campaign_messages.remove(app.db,{'campaign_id':1,'ids':[ids[0],ids[0]]})
         self.assertEqual(result['deleted'],1)
         self.assertEqual(result['cancelled_followups'],1)
+        app.prepare(1)
         visible=campaign_messages.page(app.db,1)['messages']
         self.assertEqual(len(visible),1)
         self.assertEqual(visible[0]['status'],'cancelled')

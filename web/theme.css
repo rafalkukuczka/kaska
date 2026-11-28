@@ -22,6 +22,53 @@
 }
 .dashboard-activity{margin-top:24px}
 .dashboard-flow{margin-top:24px}
+.campaign-calendar-toolbar,.campaign-calendar-legend{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.campaign-calendar-toolbar h2{margin:0 0 0 4px;font-size:1.15rem}
+.campaign-calendar-toolbar .actions{margin:0}
+.campaign-calendar-filter{position:relative;z-index:1;min-width:min(18rem,100%)}
+.campaign-calendar-filter summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;cursor:pointer;border:1px solid var(--action-border);border-radius:8px;color:var(--action-text);background:var(--action-surface)}
+.campaign-calendar-filter[open]{padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.campaign-calendar-filter[open] summary{margin-bottom:10px}
+.campaign-calendar-filter-list{max-height:13rem;overflow:auto}
+.campaign-calendar-filter-list label{margin:0;padding:6px 4px;overflow-wrap:anywhere}
+.campaign-calendar-filter-list [hidden]{display:none}
+.campaign-calendar-legend{justify-content:flex-start;margin:16px 0}
+.campaign-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.campaign-calendar-weekday{text-align:center;color:var(--muted);font-size:12px;padding:5px 0}
+.campaign-calendar-grid .campaign-calendar-day,.campaign-calendar-blank{
+ min-height:84px;min-width:0;padding:6px;text-align:left;border:1px solid var(--line);border-radius:6px;
+}
+.campaign-calendar-grid .campaign-calendar-day{
+ display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:5px;
+ background:var(--surface);color:var(--ink);
+}
+.campaign-calendar-grid .campaign-calendar-day[aria-current="date"]>span:first-child{border-bottom:2px solid var(--primary)}
+.campaign-calendar-grid .campaign-calendar-day:hover{border-color:var(--action-border)}
+.campaign-calendar-grid .campaign-calendar-day[aria-pressed="true"]{border-color:var(--primary);background:var(--lavender-soft)}
+.campaign-calendar-totals{display:flex;flex-direction:column;align-items:flex-start;gap:3px;max-width:100%}
+.campaign-calendar-channel,.campaign-calendar-totals small{
+ --calendar-tag-ink:#5030aa;--calendar-tag-fill:#f0eaff;
+ display:inline-block;padding:3px 6px;border-radius:5px;font-size:11px;line-height:1.25;font-weight:600;
+ color:var(--calendar-tag-ink);background:var(--calendar-tag-fill);
+}
+.campaign-calendar [data-channel="linkedin"]{--calendar-tag-ink:#1c5679;--calendar-tag-fill:#dff0fa}
+.campaign-calendar [data-channel="phone"]{--calendar-tag-ink:#126040;--calendar-tag-fill:#def2e8}
+.campaign-calendar [data-channel="manual"]{--calendar-tag-ink:#784c12;--calendar-tag-fill:#fdf0db}
+.campaign-calendar-agenda{margin-top:24px;border-top:1px solid var(--line);padding-top:16px}
+.campaign-calendar-events{list-style:none;margin:0;padding:0}
+.campaign-calendar-events li{display:grid;grid-template-columns:minmax(90px,.25fr) minmax(0,1fr);gap:14px;padding:12px 0;border-bottom:1px solid var(--line)}
+.campaign-calendar-event-status{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.campaign-calendar-event-status time{font-size:16px;font-weight:700;color:var(--ink)}
+.campaign-calendar-event-content{min-width:0;overflow-wrap:anywhere}
+.campaign-calendar-event-content p{margin:5px 0}
+.campaign-calendar-event-content .hint,.campaign-calendar-event-content .link{display:block;margin-top:5px}
+.campaign-calendar-pages{margin-top:14px}
+@media(max-width:850px){
+ .campaign-calendar-totals{flex-direction:row;flex-wrap:wrap}
+ .campaign-calendar-totals small span{display:none}
+ .campaign-calendar-grid .campaign-calendar-day,.campaign-calendar-blank{min-height:60px;padding:3px}
+ .campaign-calendar-totals small{padding:2px 3px}
+}
 .monitor-card>.panel-head{align-items:flex-start;flex-wrap:wrap}
 .monitor-card>.panel-head>div{flex:1 1 220px;min-width:0}
 .monitor-card>.panel-head>.badge{flex-shrink:0}
@@ -175,6 +222,13 @@ code { color: #9277ae; background: #f2ebfa; }
 /* Shared reference palette and neutral type across every editor component. */
 body:has(.builder-layout), .builder-layout { background: var(--page); }
 .builder-top { background: #fcfbff; border-color: var(--line); }
+.builder-layout:has(#campaign-form) { position: relative; }
+.builder-layout #campaign-form [data-stage="2"][data-sequence-view="tree"][data-editing="true"] #steps .step.selected-step {
+  position: absolute;
+  top: 0;
+  max-height: calc(100dvh - 120px);
+}
+#builder-submit-error, #builder-save-status { margin: 8px 24px; }
 .builder-top>div>strong { color: #48424f; font-size: 13px; }
 .builder-progress button { color: #827a8c; font-size: 13px; }
 .builder-progress button.selected { color: #7651bf; }
@@ -1090,6 +1144,23 @@ button:enabled:not([aria-disabled="true"]):is(.workflow-action, .lead-alert-item
 button:enabled:not([aria-disabled="true"]):is(.workflow-action, .lead-alert-item, .sequence-node, [data-open-project-map]):is(:hover, :focus-visible) {
   border-color: var(--primary);
 }
+.sequence-entry,.sequence-wait{position:absolute;font-size:12px;line-height:1.45;color:var(--muted)}
+.sequence-entry{display:grid;place-items:center;width:240px;height:33px;border:1px solid var(--action-border);border-radius:6px;background:var(--action-surface)}
+.sequence-wait{padding:2px 6px;border-radius:4px;background:var(--action-surface)}
+.sequence-insert-menu{box-sizing:border-box;overflow:auto;overscroll-behavior:contain}
+.sequence-scene .sequence-channel-node{
+  --step-accent:#7051d9;--step-tint:#efe7ff;
+  display:grid;grid-template-columns:34px minmax(0,1fr);grid-template-rows:auto auto;align-content:center;align-items:center;gap:4px 12px;
+  border-inline-start:4px solid var(--step-accent);
+}
+.sequence-channel-node[data-channel="linkedin"]{--step-accent:#1673a0;--step-tint:#e2f3ff}
+.sequence-channel-node[data-channel="phone"]{--step-accent:#13806b;--step-tint:#e0f6eb}
+.sequence-channel-node .sequence-channel-icon{
+  grid-row:1/3;display:grid;place-items:center;width:34px;height:34px;border-radius:7px;
+  font-size:16px;font-weight:700;color:var(--step-accent);background:var(--step-tint);
+}
+.sequence-channel-node .sequence-step-title{font-size:11px}
+[data-stage="2"][data-sequence-view="tree"]>[data-sequence-list-add]{display:none}
 @media(max-width:720px) {
   .lead-discover-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
   main > header { position: relative; }

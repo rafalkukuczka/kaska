@@ -187,7 +187,7 @@ function contactGroupForm(id){
  modal(`<h2>Tagi kontaktu</h2><p data-no-translate>${esc(contact.name)} · ${esc(contact.email)}</p><form id="contact-group-form">${contactTagsControl(contact.tags||'')}<p class="hint">Pozostaw puste, aby usunąć wszystkie tagi kontaktu.</p><div class="actions"><button class="primary">Zapisz tagi</button><button type="button" class="secondary close">Anuluj</button></div></form>`);
  $('#contact-group-form').onsubmit=e=>{e.preventDefault();run(e.submitter,async()=>{await api('contact/tags',{id,tags:e.target.elements.tags.value});$('#modal').close();await refresh();toast('Tagi kontaktu zapisane.')})};
 }
-function manualContactButton(company,website,label='Dodaj kontakt ręcznie'){
+function manualContactButton(company='',website='',label='Dodaj kontakt ręcznie'){
  return `<button type="button" class="secondary" data-manual-contact-company="${esc(company)}" data-contact-website="${esc(website)}">${esc(label)}</button>`;
 }
 
@@ -208,6 +208,50 @@ function contactIntakeMarkup(text){
    <p class="hint" role="status" data-contact-intake-feedback></p>
   </section>`;
 }
+
+function contactRefreshMarkup(){
+ return `<div class="actions"><button type="button" class="secondary" data-contact-refresh>Zaktualizuj dane</button></div>
+ <div data-contact-refresh-result aria-live="polite"></div>`;
+}
+
+function bindContactRefresh(form,active,project_id){
+ const button=form.querySelector('[data-contact-refresh]'),result=form.querySelector('[data-contact-refresh-result]');
+ const labels={name:'Imię i nazwisko',company:'Firma',role:'Stanowisko',email:'E-mail',phone:'Telefon',website:'Strona internetowa',address:'Adres'};
+ const identity=['name','company','website','email'];
+ const value=key=>form.elements.namedItem(key).value;
+ form.addEventListener('input',event=>{if(identity.includes(event.target.name))result.replaceChildren()});
+ button.onclick=()=>run(button,async()=>{
+  const previous=Object.fromEntries(Object.keys(labels).map(key=>[key,value(key)]));
+  const sameContact=()=>active()&&identity.every(key=>value(key)===previous[key]);
+  const query=Object.fromEntries(identity.map(key=>[key,previous[key].trim()]));
+  if(!(query.name&&(query.company||query.website))&&!query.email){
+   result.textContent=translateUiText('Podaj imię i nazwisko oraz firmę lub jej stronę albo wpisz służbowy e-mail.');
+   return;
+  }
+  result.textContent=translateUiText('Wyszukiwanie aktualnych danych kontaktu')+'…';
+  try{
+   const {fields,sources}=await api('contacts/refresh',{...query,project_id});
+   if(!sameContact()){if(active())result.replaceChildren();return}
+   const changes=Object.keys(labels).filter(key=>fields[key]&&fields[key]!==previous[key]&&value(key)===previous[key]);
+   if(!changes.length){
+    result.textContent=translateUiText(Object.keys(fields).length?'Znalezione dane już są w formularzu.':'Brak danych dla tej osoby w znalezionych źródłach.');
+    return;
+   }
+   result.innerHTML=`<p><strong>Proponowane aktualizacje</strong></p><ul>${changes.map(key=>
+    `<li><span>${esc(labels[key])}</span> · <strong data-no-translate>${esc(fields[key])}</strong>
+     ${sourceLink(sources[key],'Źródło')}</li>`).join('')}</ul>
+    <button type="button" class="secondary" data-apply-contact-refresh>Wstaw dane do formularza</button>`;
+   result.querySelector('[data-apply-contact-refresh]').onclick=()=>{
+    if(!sameContact()){result.replaceChildren();return}
+    const applicable=changes.filter(key=>value(key)===previous[key]);
+    applicable.forEach(key=>form.elements.namedItem(key).value=fields[key]);
+    result.textContent=translateUiText(applicable.length?'Dane wstawione. Sprawdź je i zapisz kontakt.':'Znalezione dane już są w formularzu.');
+   };
+   syncLanguages();
+  }catch(failure){if(sameContact())result.textContent=translateUiText(failure.message)}
+ });
+}
+
 function showManualContactForm({company='',website='',text=''}={}){
  const epoch=simulationEpoch,project_id=state.seller_project.id;
  modal(`<h2>Dodaj kontakt</h2><form id="contact-form">
@@ -222,6 +266,7 @@ function showManualContactForm({company='',website='',text=''}={}){
    <div><label for="new-contact-role">Stanowisko</label><input id="new-contact-role" name="role" maxlength="250"></div>
   </div>
   ${contactLocationFields('new-contact',{website})}
+  ${contactRefreshMarkup()}
   ${contactTagsControl()}
   <label for="new-contact-notes">Notatki</label><textarea id="new-contact-notes" name="notes" maxlength="1200"></textarea>
   <p class="error" role="alert" data-contact-intake-error></p>
@@ -230,6 +275,7 @@ function showManualContactForm({company='',website='',text=''}={}){
  const form=$('#contact-form'),error=form.querySelector('[data-contact-intake-error]');
  const active=()=>form.isConnected&&$('#modal').open&&epoch===simulationEpoch&&project_id===state.seller_project.id;
  bindContactIntake(form,active);
+ bindContactRefresh(form,active,project_id);
  form.querySelector('[data-contact-intake-cancel]').onclick=()=>$('#modal').close();
  form.onsubmit=event=>{
   event.preventDefault();
@@ -427,6 +473,54 @@ async function showContactDetails(contact){
   if(content.isConnected)content.textContent=translateUiText('Nie udało się wczytać historii wysyłki.');
  }
 }
+function confirmRecordRemoval({title,name,description,scopeNotice,label,path,data,success}){
+ modal(`<h2>${esc(title)}</h2><p data-no-translate><strong>${esc(name)}</strong></p><p>${esc(description)}</p>
+ ${scopeNotice?`<p>${esc(scopeNotice)}</p>`:''}
+ <div class="actions"><button type="button" class="secondary" data-record-cancel>Anuluj</button>
+ <button type="button" class="primary danger" data-record-confirm>${esc(label)}</button></div>`);
+ $('[data-record-cancel]').onclick=()=>$('#modal').close();
+ const confirm=$('[data-record-confirm]'),epoch=simulationEpoch;
+ confirm.onclick=()=>run(confirm,async()=>{
+  if(epoch!==simulationEpoch||data.project_id!==state.seller_project.id)throw Error(translateUiText('Projekt lub tryb aplikacji się zmienił. Otwórz listę ponownie.'));
+  await api(path,data);
+  if(confirm.isConnected)$('#modal').close();
+  await refresh();
+  toast(translateUiText(success));
+ });
+ syncLanguages();
+}
+
+function showRemovalTrash(title,rows,path,project_id){
+ modal(`<h2>${esc(title)}</h2>${rows.length?`<ul>${rows.map((row,index)=>`<li class="actions">
+ <span data-no-translate>${esc(row.name)}${row.email?' · '+esc(row.email):''}</span>
+ <button type="button" class="secondary" data-restore-record="${index}">Przywróć</button></li>`).join('')}</ul>`:'<p>Kosz jest pusty.</p>'}`);
+ const epoch=simulationEpoch;
+ const buttons=$('#modal-content').querySelectorAll('[data-restore-record]');
+ buttons.forEach(button=>button.onclick=()=>run(button,async()=>{
+  if(epoch!==simulationEpoch||project_id!==state.seller_project.id)throw Error(translateUiText('Projekt lub tryb aplikacji się zmienił. Otwórz listę ponownie.'));
+  const row=rows[Number(button.dataset.restoreRecord)];
+  buttons.forEach(item=>item.disabled=true);
+  try{
+   await api(path,{project_id,...(row.id===undefined?{key:row.key}:{id:row.id})});
+   await refresh();
+  }finally{buttons.forEach(item=>item.disabled=false)}
+  if(button.isConnected&&$('#modal').open)showRemovalTrash(title,rows.filter(item=>item!==row),path,project_id);
+  toast(translateUiText('Przywrócono z kosza.'));
+ }));
+ syncLanguages();
+}
+
+document.addEventListener('click',event=>{
+ const button=event.target.closest('[data-delete-contact]');
+ if(!button)return;
+ const contact=state.contacts.find(row=>row.id===Number(button.dataset.deleteContact));
+ if(!contact)return;
+ confirmRecordRemoval({title:'Usunąć kontakt?',name:contact.name+' · '+contact.email,
+  description:'Oczekujące działania dla tego kontaktu zostaną anulowane. Kontakt można przywrócić z kosza.',
+  scopeNotice:state.seller_project.share_contacts?'Ten kontakt jest współdzielony. Zniknie z list wszystkich projektów korzystających ze wspólnej bazy kontaktów.':'',
+  label:'Usuń kontakt',path:'contacts/delete',data:{id:contact.id,project_id:state.seller_project.id},success:'Kontakt przeniesiono do kosza.'});
+});
+
 function showContactEditForm(contact,text=''){
  const {id}=contact,epoch=simulationEpoch,project_id=state.seller_project.id;
  modal(`<h2>Edytuj kontakt</h2><form id="contact-edit-form">
@@ -441,12 +535,14 @@ function showContactEditForm(contact,text=''){
  <div class="actions"><button type="button" class="secondary" data-contact-hunter>Pobierz dane z Huntera</button></div>
  <div data-contact-hunter-result aria-live="polite"></div>
  ${contactLocationFields('edit-contact',contact.research_data||{})}
+ ${contactRefreshMarkup()}
  ${contactTagsControl(contact.tags||'','edit-contact-tags')}
  <label for="edit-contact-notes">Notatki</label><textarea id="edit-contact-notes" name="notes">${esc(contact.notes)}</textarea>
  <p class="error" role="alert" data-contact-intake-error></p>
- <div class="actions"><button class="primary">Zapisz kontakt</button><button type="button" class="secondary" data-contact-intake-cancel>Anuluj</button></div></form>`);
+ <div class="actions"><button class="primary">Zapisz kontakt</button><button type="button" class="secondary" data-contact-intake-cancel>Anuluj</button><button type="button" class="link danger" data-delete-contact="${id}">Usuń kontakt</button></div></form>`);
  const form=$('#contact-edit-form');
  const active=()=>form.isConnected&&$('#modal').open&&epoch===simulationEpoch&&project_id===state.seller_project.id;
+ bindContactRefresh(form,active,project_id);
  const error=form.querySelector('[data-contact-intake-error]');
  const email=form.elements.email,hunter=form.querySelector('[data-contact-hunter]'),suggestions=form.querySelector('[data-contact-hunter-result]');
  email.oninput=()=>suggestions.replaceChildren();
@@ -497,6 +593,8 @@ function renderContactsView(){
  const known=new Set(state.contacts.map(contact=>contact.id));for(const id of contactBulkSelected)if(!known.has(id))contactBulkSelected.delete(id);
  if(document.activeElement?.closest('#contact-bulk-panel')?.querySelector('[data-contact-tag-select]')&&document.activeElement.matches('input,select'))return;
  $('#content').innerHTML=renderTop('Kontakty','Twoja baza. Twoje relacje.',`<div class="actions"><button class="secondary" data-action="import">Import CSV</button><button class="primary" data-action="new-contact">+ Dodaj kontakt</button></div>`)+`<section class="panel"><div class="filters"><input id="search" class="search" value="${esc(contactSearch)}" placeholder="Szukaj osoby, firmy, adresu lub tagu…" aria-label="Szukaj kontaktu"><select id="contact-group-filter" aria-label="Filtr tagów"><option value="all">Wszystkie tagi</option><option value="ungrouped">Bez tagów</option>${(state.contact_tags||[]).map(tag=>`<option value="${esc('group:'+tag)}" data-no-translate>${esc(tag)}</option>`).join('')}</select></div><label class="contact-bulk-toggle"><input type="checkbox" data-contact-bulk-toggle ${contactBulkMode?'checked':''} ${contactBulkBusy?'disabled':''}><span>Operacje zbiorcze</span></label>${contactBulkMode?bulkContactTagsPanel({id:'contact-bulk-panel',count:contactBulkSelected.size,tags:contactBulkTags,tagId:'bulk-contact-tags',clearAttribute:'data-contact-bulk-clear',applyAttribute:'data-contact-bulk-apply'}):''}<div class="table-wrap"><table><thead><tr>${contactBulkMode?`<th class="contact-bulk-check"><input type="checkbox" data-contact-bulk-all aria-label="${esc(translateUiText('Zaznacz wszystkie widoczne kontakty'))}" ${contactBulkBusy?'disabled':''}></th>`:''}<th>Osoba</th><th>Firma / stanowisko</th><th>Tagi</th><th>Status</th><th>Działanie</th></tr></thead><tbody id="contacts-body"></tbody></table></div></section>`;
+ $('#content .topline .actions').insertAdjacentHTML('afterbegin','<button type="button" class="secondary" data-contact-trash>Kosz</button>');
+ $('[data-contact-trash]').onclick=()=>showRemovalTrash('Kosz kontaktów',state.contact_trash||[],'contacts/restore',state.seller_project.id);
  $('#contact-group-filter').value=contactGroupFilter;if($('#contact-group-filter').selectedIndex<0){contactGroupFilter='all';$('#contact-group-filter').value='all'}
  renderContacts(contactSearch);
  $('#search').oninput=event=>{contactSearch=event.target.value;renderContacts(contactSearch)};
@@ -545,6 +643,7 @@ function renderContacts(q){
    <button class="link" data-action="contact-group" data-id="${c.id}">Edytuj tagi</button></td>
   <td>${badge(c.status)}</td>
   <td><button class="link" data-action="contact-details" data-id="${c.id}">Szczegóły kontaktu</button>
+   <button type="button" class="link danger" data-delete-contact="${c.id}">Usuń kontakt</button>
    ${c.id>0?`<button class="link" data-action="contact-edit" data-id="${c.id}">Edytuj kontakt</button>`:''}
    ${c.status==='blocked'? `<button class="link" data-action="contact-status" data-id="${c.id}" data-status="unblock">Odblokuj</button>` :
     c.status==='unsubscribed'?'':`<button class="link" data-action="contact-status" data-id="${c.id}" data-status="paused">Wstrzymaj</button>

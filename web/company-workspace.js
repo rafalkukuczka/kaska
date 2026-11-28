@@ -5,11 +5,20 @@ async function renderCompanies() {
  companyRequest?.abort();
  const request=new AbortController();
  companyRequest=request;
- $('#content').innerHTML=renderTop('Firmy','Kontakty, kwalifikacja i sygnały sprzedażowe w bieżącym projekcie.')+
+ $('#content').innerHTML=renderTop('Firmy','Kontakty, kwalifikacja i sygnały sprzedażowe w bieżącym projekcie.',
+  `<div class="actions">${manualContactButton()}<button type="button" class="secondary" data-company-trash>Kosz</button></div>`)+
   '<section class="panel"><label for="company-search">Szukaj po nazwie lub domenie</label><input id="company-search" type="search"><p role="status" data-company-status>Wczytuję firmy…</p><div data-company-results></div></section>';
  const root=$('[data-company-results]'),status=$('[data-company-status]'),search=$('#company-search');
  const isCurrent=()=>root.isConnected&&view==='companies'&&state.seller_project.id===projectId&&!request.signal.aborted;
  let selection=0;
+ $('[data-company-trash]').onclick=event=>run(event.currentTarget,async()=>{
+  const current=++selection;
+  const response=await fetch('/api/companies?trash=1',{cache:'no-store'});
+  const rows=await response.json();
+  if(!isCurrent()||current!==selection)return;
+  if(!response.ok)throw Error(rows.error||'Nie udało się wczytać firm.');
+  showRemovalTrash('Kosz firm',rows,'companies/restore',projectId);
+ });
  try {
   const response=await fetch('/api/companies',{signal:request.signal,cache:'no-store'});
   const rows=await response.json();
@@ -20,9 +29,10 @@ async function renderCompanies() {
    const query=search.value.trim().toLocaleLowerCase();
    const matches=rows.filter(row=>[row.name,row.domain].some(value=>value.toLocaleLowerCase().includes(query)));
    status.textContent=uiLanguage==='en'?`${matches.length} companies`:`Firmy: ${matches.length}`;
-   root.innerHTML=matches.length?`<div class="table-wrap"><table><thead><tr><th>Firma</th><th>Dopasowanie kontaktów</th><th>Sygnały z ostatnich 30 dni</th><th>Kontakty</th></tr></thead><tbody>${matches.slice(page*25,(page+1)*25).map(row=>`<tr>
+   root.innerHTML=matches.length?`<div class="table-wrap"><table><thead><tr><th>Firma</th><th>Dopasowanie kontaktów</th><th>Sygnały z ostatnich 30 dni</th><th>Kontakty</th><th>Działanie</th></tr></thead><tbody>${matches.slice(page*25,(page+1)*25).map(row=>`<tr>
     <td><button type="button" class="link" data-company-key="${esc(row.key)}" data-no-translate>${esc(row.name)}</button><small data-no-translate>${esc(row.domain)}</small></td>
-    <td>${companyFit(row.fit)}</td><td>${row.recent_signals}</td><td>${row.contact_count}</td></tr>`).join('')}</tbody></table></div>
+    <td>${companyFit(row.fit)}</td><td>${row.recent_signals}</td><td>${row.contact_count}</td>
+    <td><button type="button" class="link danger" data-delete-company="${esc(row.key)}">Usuń firmę</button></td></tr>`).join('')}</tbody></table></div>
     ${matches.length>25?`<div class="actions"><button type="button" class="secondary" data-company-page="-1" ${page===0?'disabled':''}>Wstecz</button><span>${page+1} / ${Math.ceil(matches.length/25)}</span><button type="button" class="secondary" data-company-page="1" ${(page+1)*25>=matches.length?'disabled':''}>Dalej</button></div>`:''}`
     :empty('Brak firm','Firmy pojawią się po zapisaniu kontaktów, wyszukaniu osób lub znalezieniu okazji w projekcie.');
    syncLanguages();
@@ -30,6 +40,11 @@ async function renderCompanies() {
   search.oninput=()=>{page=0;show()};
   root.onclick=event=>{
    const button=event.target.closest('button');
+   if(button?.dataset.deleteCompany){
+    selection++;
+    const row=rows.find(company=>company.key===button.dataset.deleteCompany);
+    confirmCompanyRemoval(row,projectId);
+   }
    if(button?.dataset.companyKey)void run(button,async()=>{
     const current=++selection;
     const url='/api/companies?'+new URLSearchParams({key:button.dataset.companyKey});
@@ -56,6 +71,12 @@ function companyFit(fit){
   fit.rejected&&`${fit.rejected} odrzuconych`].filter(Boolean).join(' · ');
 }
 
+function confirmCompanyRemoval(company,project_id){
+ confirmRecordRemoval({title:'Usunąć firmę?',name:company.name,
+  description:'Karta firmy trafi do kosza bieżącego projektu. Zapisane osoby nadal znajdziesz w Kontaktach.',
+  label:'Usuń firmę',path:'companies/delete',data:{key:company.key,project_id},success:'Firmę przeniesiono do kosza.'});
+}
+
 function showCompany(company){
  const links=(sources,contactId)=>{
   const items=(sources||[]).map(url=>sourceLink(url,url,contactId)).filter(Boolean);
@@ -76,6 +97,9 @@ function showCompany(company){
   <h3>Sygnały z Odkrywaj</h3>${company.signals.map(signal=>`<details class="signal-card"><summary><strong data-no-translate>${esc(signal.title)}</strong> · ${decisions[signal.decision]}</summary>
   <p class="hint">${signal.published_date?'Publikacja '+esc(signal.published_date):''} ${signal.event_date?'Zdarzenie '+esc(signal.event_date):''}</p>
   <p data-no-translate>${esc(signal.summary)}</p><blockquote data-no-translate>${esc(signal.quote)}</blockquote>
-  ${links(signal.sources)}</details>`).join('')||'<p>Brak zapisanych sygnałów.</p>'}`);
+  ${links(signal.sources)}</details>`).join('')||'<p>Brak zapisanych sygnałów.</p>'}
+  <div class="actions"><button type="button" class="link danger" data-delete-company-details>Usuń firmę</button></div>`);
+ const projectId=state.seller_project.id;
+ $('[data-delete-company-details]').onclick=()=>confirmCompanyRemoval(company,projectId);
  syncLanguages();
 }

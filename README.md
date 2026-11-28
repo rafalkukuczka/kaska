@@ -167,9 +167,15 @@ Interfejs korzysta ze spójnej terminologii PL/EN: kontakty, leady, prospekty, f
 
 Przy tworzeniu kampanii w kroku **Odbiorcy** wybierz **Z grupy docelowej** i wskaż grupę kontaktów. Kreator pokazuje liczbę aktywnych osób i ogranicza do nich listę podglądu. Grupa zapisuje się w szkicu oraz kampanii; przygotowanie wiadomości obejmuje jej aktywnych członków w chwili generowania. Pusta lub nieistniejąca grupa nie zastępuje wyboru całą bazą. Osoby wstrzymane i wypisane są pomijane. Zapis kampanii nie uruchamia wysyłki.
 
-### Ręczna kolejka LinkedIn
+### Sekwencja e-mail, LinkedIn i telefon
 
-W ustawieniach kampanii wybierz kanał **LinkedIn**. Po przygotowaniu wiadomości otwórz kartę **Kolejka LinkedIn** w panelu rozszerzenia PKEY Outreach (serwer Katie działa pod `http://localhost:8787`). Skopiuj wiadomość, wyślij ją ręcznie w LinkedIn, a po powrocie do rozszerzenia oznacz ją jako wysłaną. Kolejne kroki pojawiają się po upływie ustawionego odstępu od oznaczonej wysyłki. Ten kanał nie używa SMTP ani automatycznej wysyłki.
+W kreatorze otwórz **Sekwencja** i dodaj bloczki poszczególnych kanałów. Na przykład ustaw pierwszy e-mail na dzień 0, drugi na dzień 3, LinkedIn na dzień 5 i telefon również na dzień 5. Różnica między dniami jest odstępem po faktycznym wykonaniu poprzedniego kroku. Telefon z tego przykładu pojawi się w **Wiadomości → Do wydzwonienia** po ręcznym potwierdzeniu LinkedIn w rozszerzeniu Outreach. Wynik telefonu zapisz w tej kolejce.
+
+E-maile są wysyłane przez SMTP po przygotowaniu i uruchomieniu kampanii. Kaśka pomija krok e-mail lub telefon, gdy brakuje odpowiednio adresu lub numeru. Osobny bloczek **Warunek** pozwala zatrzymać resztę sekwencji dla odbiorcy, który go nie spełnia.
+
+W drzewie kampanii Manual interaction przycisk **+** pozwala też dodać inne kanały. Dotychczasowe zadania w przeglądarce zachowują konfigurację. Gotowe zadania uruchomisz z zakładki **Kolejka scenariuszy**.
+
+**Kampanie → Kalendarz** pokazuje wysyłki i zadania jednej, kilku lub wszystkich kampanii projektu. Kliknij dzień, aby zobaczyć odbiorców, kanały i najwcześniejsze terminy w czasie warszawskim. Krok zależny od wcześniejszego działania ma datę orientacyjną.
 
 Gotowe: CRUD w zakresie dodawania i wstrzymywania kontaktów, import CSV, sekwencje, edycja spersonalizowanych szkiców, opcjonalne OpenAI API, kolejka SMTP, limity, IMAP i zatrzymanie po odpowiedzi, rezygnacje, dziennik zdarzeń oraz trwała baza.
 

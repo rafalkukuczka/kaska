@@ -15,6 +15,68 @@ import app
 
 
 class SystemTests(unittest.TestCase):
+    def test_contact_refresh_matches_name_filters_sources_and_supports_missing_email(self):
+        source = 'https://fixture.example/team'
+        def found(_instructions, identity, fields, **options):
+            self.assertEqual(identity, {'name': 'René Test', 'company': 'Fixture Ltd'})
+            self.assertTrue(options['web_search'])
+            data = dict.fromkeys(fields, '')
+            data.update(name='Rene Test', name_source=source, email='rene@fixture.example', email_source=source,
+                        role='Director', role_source='https://other.example/team', phone='bad', phone_source=source)
+            return {'data': data, 'sources': [source]}
+        identity = {'name': 'René Test', 'company': 'Fixture Ltd'}
+        with patch('app.ai_service.ready', return_value=True), patch('app.ai_service.generate_json', side_effect=found) as provider:
+            self.assertEqual(app.refresh_contact(identity), {
+                'fields': {'name': 'Rene Test', 'email': 'rene@fixture.example'},
+                'sources': {'name': source, 'email': source},
+            })
+            with self.assertRaises(ValueError):
+                app.refresh_contact(identity, simulated=True)
+            provider.assert_called_once()
+
+    def test_contact_removal_cancels_queue_keeps_history_and_restores_block(self):
+        app.prepare(1)
+        with app.db() as c:
+            project = app.project_scope.active(c)
+            item = {'id': 1, 'project_id': project}
+            c.execute("UPDATE messages SET status='sent' WHERE position=0")
+            with self.assertRaises(ValueError):
+                app.contact_removal.change(c, {**item, 'project_id': project + 1}, restore=False)
+            app.contact_removal.change(c, item, restore=False)
+            app.contact_removal.change(c, item, restore=False)
+            self.assertEqual(c.execute('SELECT status FROM contacts WHERE id=1').fetchone()[0], 'deleted')
+            self.assertEqual([r[0] for r in c.execute('SELECT status FROM messages ORDER BY position')],
+                             ['sent', 'cancelled'])
+            with self.assertRaises(ValueError):
+                app.change_contact_status(c, 1, 'blocked')
+            self.assertEqual(app.company_workspace.read(c), [])
+            self.assertEqual(len(app.contact_removal.list_deleted(c, app.project_scope.contact_pool(c))), 1)
+            app.contact_removal.change(c, item, restore=True)
+            self.assertEqual(c.execute('SELECT status FROM contacts WHERE id=1').fetchone()[0], 'active')
+            self.assertEqual(c.execute('SELECT status FROM messages WHERE position=1').fetchone()[0], 'cancelled')
+            app.change_contact_status(c, 1, 'blocked')
+            app.contact_removal.change(c, item, restore=False)
+            app.contact_removal.change(c, item, restore=True)
+            self.assertEqual(tuple(c.execute('SELECT status,status_before_block FROM contacts WHERE id=1').fetchone()),
+                             ('blocked', 'active'))
+
+    def test_company_removal_is_project_scoped_and_preserves_contact(self):
+        with app.db() as c:
+            project = app.project_scope.active(c)
+            item = {'key': 'name:acme', 'project_id': project}
+            app.company_workspace.change(c, item, restore=False)
+            self.assertEqual(app.company_workspace.read(c), [])
+            self.assertEqual(app.company_workspace.list_deleted(c, project), [{'key': 'name:acme', 'name': 'Acme'}])
+            self.assertEqual(c.execute('SELECT status FROM contacts WHERE id=1').fetchone()[0], 'active')
+            second = c.execute("INSERT INTO seller_projects(name,data,updated) VALUES('Second','{}',0)").lastrowid
+            c.execute('UPDATE seller_project_selection SET project_id=? WHERE id=1', (second,))
+            self.assertEqual([row['key'] for row in app.company_workspace.read(c)], ['name:acme'])
+            with self.assertRaises(ValueError):
+                app.company_workspace.change(c, item, restore=True)
+            c.execute('UPDATE seller_project_selection SET project_id=? WHERE id=1', (project,))
+            app.company_workspace.change(c, item, restore=True)
+            self.assertEqual([row['key'] for row in app.company_workspace.read(c)], ['name:acme'])
+
     def test_blocking_cancels_queue_and_unblocking_restores_previous_status(self):
         app.prepare(1)
         with app.db() as c:
@@ -546,7 +608,12 @@ class SystemTests(unittest.TestCase):
             urllib.request.urlopen(url).close()
             with app.db() as c:
                 self.assertEqual(c.execute('SELECT status FROM contacts').fetchone()[0], 'active')
+                removal = {'id': 1, 'project_id': app.project_scope.active(c)}
+            post('/api/contacts/delete', removal).close()
             post('/unsubscribe', 'id=1&token='+app.sign(1), token=False, form=True).close()
+            with app.db() as c:
+                self.assertEqual(c.execute('SELECT status FROM contacts').fetchone()[0], 'deleted')
+            post('/api/contacts/restore', removal).close()
             with app.db() as c:
                 self.assertEqual(c.execute('SELECT status FROM contacts').fetchone()[0], 'unsubscribed')
                 self.assertEqual(c.execute("SELECT COUNT(*) FROM messages WHERE status='queued'").fetchone()[0], 0)

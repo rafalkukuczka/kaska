@@ -32,7 +32,7 @@ function manualScenarioFieldValues(){
 
 function hasUnappliedManualScenario(){
  const editor=$('#manual-scenario-form');
- return $('#build-channel').value==='manual'&&editor&&!editor.hidden&&
+ return editor&&!editor.hidden&&!editor.closest('.manual-interaction-editor').hidden&&
   editor.dataset.initialValues!==JSON.stringify(manualScenarioFieldValues());
 }
 
@@ -203,7 +203,14 @@ function mountManualInteractionBuilder(){
   $('#manual-actions').value=JSON.stringify(manualScenarioEditorActions(domain,actions),null,2);
   renderManualJavaScript();
  };
- const syncChannel=()=>{section.hidden=previewButton.hidden=channel.value!=='manual'};
+ const syncChannel=()=>{
+  const steps=[...form.querySelectorAll('#steps .step')];
+  section.hidden=channel.value!=='manual'&&!steps.some(step=>builderStepChannel(step)==='manual');
+  const step=steps[Number($('#preview-step').value)];
+  previewButton.hidden=!step||builderStepChannel(step)!=='manual';
+ };
+ form.syncManualChannel=syncChannel;
+ $('#preview-step').addEventListener('change',syncChannel);
  channel.addEventListener('input',syncChannel);
  channel.addEventListener('change',syncChannel);
  generate.onclick=async ()=>{

@@ -3,9 +3,11 @@ import unittest
 import threading
 import urllib.request
 import urllib.error
+from datetime import datetime
 from unittest.mock import patch
 
 import app
+import campaign_calendar
 import campaign_edit
 import campaign_workspace
 import shared_project
@@ -15,6 +17,35 @@ import test_app
 class CampaignWorkspaceTests(unittest.TestCase):
     setUp=test_app.SystemTests.setUp
     tearDown=test_app.SystemTests.tearDown
+
+    def test_calendar_filters_campaigns_and_distinguishes_planned_dependent_and_completed_steps(self):
+        warsaw = campaign_calendar.WARSAW
+        midnight_send = datetime(2030, 1, 2, 0, 30, tzinfo=warsaw).timestamp()
+        follow_up = datetime(2030, 1, 2, 10, tzinfo=warsaw).timestamp()
+        now = datetime(2030, 1, 2, 9, tzinfo=warsaw).timestamp()
+        with app.db() as c:
+            c.execute("UPDATE campaigns SET channel='mixed',status='active' WHERE id=1")
+            c.execute("UPDATE steps SET channel='email' WHERE position=0")
+            c.execute("UPDATE steps SET channel='linkedin',delay_days=0 WHERE position=1")
+            c.execute("INSERT INTO steps(campaign_id,position,delay_days,subject,body,channel) VALUES(1,2,0,'Call','Notes','phone')")
+            c.execute("INSERT INTO campaigns(id,name,offer,audience,created,channel,status) VALUES(2,'Second','Offer','IT',0,'email','paused')")
+            c.executemany("""INSERT INTO messages(campaign_id,contact_id,position,subject,body,status,due,sent_at)
+                VALUES(?,1,?,?,'Body',?,?,?)""", [
+                (1,0,'Email','sent',midnight_send,midnight_send),
+                (1,1,'LinkedIn','queued',follow_up,None),
+                (1,2,'Call','queued',follow_up,None),
+                (2,0,'Different campaign','queued',follow_up,None),
+            ])
+        data=campaign_calendar.read(app.db,['1','2'],'2030-01-02',1,now)
+        self.assertEqual(data['days'],{'2030-01-02':{'email':2,'linkedin':1,'phone':1}})
+        self.assertEqual([(event['campaign_id'],event['kind'],event['timestamp']) for event in data['events']],[
+            (1,'completed',midnight_send),(1,'scheduled',follow_up),(1,'dependent',follow_up),(2,'estimate',follow_up),
+        ])
+        self.assertEqual(campaign_calendar.read(app.db,['2'],'2030-01-02',1,now)['total'],1)
+        self.assertEqual(campaign_calendar.read(app.db,[],'2030-01-01',1,now)['total'],0)
+        shared_project.create(app.db,{'name':'Another project'})
+        with self.assertRaises(ValueError):
+            campaign_calendar.read(app.db,['1'],'2030-01-02',1,now)
 
     def test_preflight_rejects_changed_messages_before_activating(self):
         app.prepare(1)

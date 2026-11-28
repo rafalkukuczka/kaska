@@ -2,6 +2,7 @@
 from collections import defaultdict
 from datetime import date, timedelta
 import json
+import time
 from urllib.parse import urlsplit
 
 import project_scope
@@ -25,13 +26,45 @@ def source_links(sources, fallback=''):
                    if (link := safe_link(url))})
 
 
+def init_schema(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS company_trash(
+        project_id INTEGER NOT NULL REFERENCES seller_projects(id) ON DELETE CASCADE,
+        company_key TEXT NOT NULL, name TEXT NOT NULL, deleted_at REAL NOT NULL,
+        PRIMARY KEY(project_id,company_key))""")
+
+
+def list_deleted(c, project):
+    return [dict(row) for row in c.execute(
+        'SELECT company_key AS key,name FROM company_trash WHERE project_id=? ORDER BY deleted_at DESC,company_key',
+        (project,),
+    )]
+
+
+def change(c, item, *, restore):
+    project = project_scope.active(c)
+    if item.get('project_id') != project:
+        raise ValueError('Projekt się zmienił. Otwórz listę ponownie.')
+    key = item.get('key')
+    if not isinstance(key, str) or not key:
+        raise ValueError('Nieprawidłowa firma.')
+    if restore:
+        c.execute('DELETE FROM company_trash WHERE project_id=? AND company_key=?', (project, key))
+    elif not c.execute('SELECT 1 FROM company_trash WHERE project_id=? AND company_key=?', (project, key)).fetchone():
+        company = read(c, key)
+        c.execute('INSERT INTO company_trash VALUES (?,?,?,?)', (project, key, company['name'], time.time()))
+
+
 def read(c, key=None, *, today=None):
     project = project_scope.active(c)
     pool = project_scope.contact_pool(c, project)
     contacts = c.execute(
-        "SELECT id,company,name,email,role,status,research_data FROM contacts WHERE contact_pool=? AND simulated=0 AND trim(company)!='' ORDER BY id",
+        """SELECT id,company,name,email,role,status,research_data FROM contacts
+           WHERE contact_pool=? AND simulated=0 AND trim(company)!='' AND status!='deleted' ORDER BY id""",
         (pool,),
     ).fetchall()
+    deleted_emails = {row[0].casefold() for row in c.execute(
+        "SELECT email FROM contacts WHERE contact_pool=? AND status='deleted'", (pool,),
+    )}
     prospects = c.execute(
         """SELECT p.*,r.created FROM prospect_candidates p JOIN prospect_runs r ON r.id=p.run_id
            WHERE r.project_id=? ORDER BY r.created DESC,p.id DESC""", (project,),
@@ -62,7 +95,9 @@ def read(c, key=None, *, today=None):
 
     for row in prospects:
         company = firm(row['company'], domain_key(row['domain']))
-        company['assessments'].setdefault(row['email'].casefold(), row)
+        email = row['email'].casefold()
+        if email not in deleted_emails:
+            company['assessments'].setdefault(email, row)
     for row in signals:
         company = firm(row['company'], domain_key(row['domain']))
         company['signals'].setdefault(row['id'], row)
@@ -74,6 +109,18 @@ def read(c, key=None, *, today=None):
             website_domain = ''
         company = firm(row['company'], domain_key(details.get('domain', '')) or website_domain)
         company['contacts'][row['email'].casefold()] = row
+
+    # A card first saved by name may acquire a domain from discovery later.
+    domains_by_card_name = defaultdict(set)
+    for company in firms.values():
+        if company['domain']:
+            domains_by_card_name[company_name_key(company['name'])].add(company['key'])
+    for deleted in list_deleted(c, project):
+        firms.pop(deleted['key'], None)
+        if deleted['key'].startswith('name:'):
+            matching = domains_by_card_name[deleted['key'][len('name:'):]]
+            if len(matching) == 1:
+                firms.pop(next(iter(matching)), None)
 
     today = today or date.today()
     recent_since = (today - timedelta(days=30)).isoformat()

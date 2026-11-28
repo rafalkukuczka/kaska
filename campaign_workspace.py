@@ -47,7 +47,9 @@ def read(db,campaign_id,page=1,size=25):
             messages=[dict(row) for row in c.execute('SELECT m.*,t.email FROM messages m JOIN contacts t ON t.id=m.contact_id WHERE m.campaign_id=? AND m.deleted=0 AND m.contact_id IN ('+','.join('?' for _ in ids)+') ORDER BY m.position,m.id',(campaign_id,*ids))]
             diagnostics={row['id']:row for row in metadata}
             for message in messages:
-                message.update({key:diagnostics[message['id']][key] for key in ('delivery_reason','next_attempt_at')})
+                diagnostic=diagnostics[message['id']]
+                message.update({key:diagnostic[key] for key in
+                                ('delivery_reason','next_attempt_at','delivery_channel','dial','call_outcome') if key in diagnostic})
         selected={row['id'] for row in eligible}
         for person in people:
             person['tags']=json.loads(person['tags']);person['selected']=person['id'] in selected

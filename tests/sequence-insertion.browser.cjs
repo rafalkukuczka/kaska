@@ -61,6 +61,53 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    advanceDeliverySimulation(run,20000);return [run.messages.map(m=>m.status),run.replies.length];
   }),[['cancelled','cancelled'],0]);
   await page.evaluate(()=>{newCampaign();showBuilderStage(2);fitSequence()});
+  const index=await page.locator('#steps .step').count();
+  await page.locator(`[data-canvas-add="${index}"]`).click();
+  await page.locator('[data-sequence-insert=linkedin]').click();
+  await page.locator(`[data-canvas-add="${index+1}"]`).click();
+  await page.locator('[data-sequence-insert=phone]').click();
+  assert.equal(await page.locator('[data-flow-step][data-channel=linkedin]').count(),1);
+  assert.equal(await page.locator('[data-flow-step][data-channel=phone]').count(),1);
+  assert.equal(await page.locator('.sequence-wait').count(),index+1);
+  assert.deepEqual(await page.evaluate(()=>builderData().steps.slice(-2).map(step=>step.channel)),['linkedin','phone']);
+  await page.evaluate(()=>{
+   document.querySelector('#build-name').value='Mixed outreach';
+   document.querySelector('#build-offer').value='Services';
+   document.querySelectorAll('#steps .step [name=body]').forEach(field=>{if(!field.value)field.value='Contact {{name}}'});
+   showBuilderStage(3);
+  });
+  await page.locator('[data-builder=save-draft]').click();
+  await page.waitForFunction(()=>state.campaigns.some(c=>c.name==='Mixed outreach'&&c.channel==='mixed'));
+  const savedChannels=await page.evaluate(async()=>{
+   const campaign=state.campaigns.find(row=>row.name==='Mixed outreach');
+   const saved=await api('campaign/edit-data',{id:campaign.id});
+   return saved.steps.slice(-2).map(step=>step.channel);
+  });
+  assert.deepEqual(savedChannels,['linkedin','phone']);
+  const manualId=await page.evaluate(async()=>{
+   const {id}=await api('campaigns',{
+    name:'Browser campaign',offer:'Services',channel:'manual',
+    steps:[{delay_days:0,subject:'Browser task',body:'Contact {{name}}'}],
+    manual_scenarios:[{domain:'example.com',start_url:'https://example.com/',
+     instructions:'Read the page title.',actions:[{type:'waitFor',selector:'main'}]}],
+   });
+   await editCampaign(id);showBuilderStage(2);fitSequence();return id;
+  });
+  await page.locator('[data-canvas-add="1"]').click();
+  for(const channel of ['email','linkedin','phone','manual','condition']){
+   assert.equal(await page.locator(`[data-sequence-insert=${channel}]`).isVisible(),true);
+  }
+  assert.equal(await page.locator('#sequence-insert-menu').evaluate(menu=>{
+   const viewport=menu.closest('.sequence-viewport').getBoundingClientRect(),bounds=menu.getBoundingClientRect();
+   return bounds.left>=viewport.left&&bounds.right<=viewport.right&&bounds.top>=viewport.top&&bounds.bottom<=viewport.bottom;
+  }),true);
+  await page.locator('[data-sequence-insert=email]').click();
+  assert.deepEqual(await page.evaluate(()=>builderData().steps.map(step=>step.channel)),['manual','email']);
+  await page.locator('[data-builder=save-draft]').click();
+  await page.waitForFunction(id=>state.campaigns.some(c=>c.id===id&&c.channel==='mixed'),manualId);
+  const preserved=await page.evaluate(id=>state.campaigns.find(c=>c.id===id),manualId);
+  assert.equal(JSON.parse(preserved.manual_scenarios)[0].domain,'example.com');
+  await page.evaluate(()=>{newCampaign();showBuilderStage(2);fitSequence()});
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);

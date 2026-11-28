@@ -170,6 +170,26 @@ class CampaignEditTests(unittest.TestCase):
             self.assertEqual(dict(c.execute('SELECT * FROM messages WHERE id=?',(sent['id'],)).fetchone()), sent)
             self.assertEqual(c.execute("SELECT COUNT(*) FROM messages WHERE campaign_id=1 AND status='queued'").fetchone()[0], 1)
 
+    def test_manual_campaign_can_add_other_channels_without_rewriting_completed_steps(self):
+        item = self.item()
+        scenario = {'domain':'example.com','start_url':'https://example.com/',
+                    'instructions':'Read the page title.','actions':[{'type':'waitFor','selector':'main'}]}
+        self.save({**item,'channel':'manual','manual_scenarios':[scenario]})
+        app.prepare(1)
+        with app.db() as c:
+            c.execute("UPDATE campaigns SET status='paused' WHERE id=1")
+            c.execute("UPDATE messages SET status='sent',sent_at=? WHERE campaign_id=1 AND position=0",(time.time(),))
+            sent = dict(c.execute('SELECT * FROM messages WHERE campaign_id=1 AND position=0').fetchone())
+        item = self.item()
+        steps = [{**item['steps'][0],'channel':'manual'},{**item['steps'][1],'channel':'linkedin'}]
+        self.assertEqual(self.save({**item,'channel':'mixed','steps':steps})['status'],'paused')
+        with app.db() as c:
+            self.assertEqual(dict(c.execute('SELECT * FROM messages WHERE id=?',(sent['id'],)).fetchone()),sent)
+            self.assertEqual([row[0] for row in c.execute('SELECT channel FROM steps WHERE campaign_id=1 ORDER BY position')],
+                             ['manual','linkedin'])
+            self.assertEqual(json.loads(c.execute('SELECT manual_scenarios FROM campaigns WHERE id=1').fetchone()[0])[0]['domain'],
+                             'example.com')
+
     def test_manual_scenario_saves_explicit_sending_mode_and_send_step(self):
         item = self.item()
         actions = [{'type': 'ifVisible', 'selector': 'form', 'then': [
