@@ -11,7 +11,7 @@ function campaignMessagePage(id){
  return campaignMessagePages.get(id);
 }
 function findCampaignMessage(id){return campaignMessagePages.get(selectedCampaign)?.messages.find(message=>message.id===id)||campaignWorkspaceMessage(id)||state.messages.find(message=>message.id===id)}
-const deliveryReasonLabels={not_started:'Kampania nie została uruchomiona',paused:'Kampania jest wstrzymana',simulation:'Tryb symulacji blokuje rzeczywistą wysyłkę',smtp_missing:'Skonfiguruj pocztę w Integracjach',contact_inactive:'Kontakt nie jest aktywny — sprawdź jego status',simulated_contact:'Kontakt z symulacji — pomijany w rzeczywistej wysyłce',condition:'Odbiorca nie spełnia warunku sekwencji',previous_step:'Oczekuje na wysłanie wcześniejszego kroku',daily_limit:'Osiągnięto dzienny limit wysyłki',interval:'Przerwa między wiadomościami',scheduled:'Oczekuje na termin kroku',ready:'Gotowa — oczekuje na swoją kolej',missing_destination:'Brak danych kontaktowych dla tego kroku'};
+const deliveryReasonLabels={campaign_contact_paused:'Odbiorca wstrzymany w tej kampanii',campaign_contact_blocked:'Odbiorca zablokowany w tej kampanii',not_started:'Kampania nie została uruchomiona',paused:'Kampania jest wstrzymana',simulation:'Tryb symulacji blokuje rzeczywistą wysyłkę',smtp_missing:'Skonfiguruj pocztę w Integracjach',contact_inactive:'Kontakt nie jest aktywny — sprawdź jego status',simulated_contact:'Kontakt z symulacji — pomijany w rzeczywistej wysyłce',condition:'Odbiorca nie spełnia warunku sekwencji',previous_step:'Oczekuje na wysłanie wcześniejszego kroku',daily_limit:'Osiągnięto dzienny limit wysyłki',interval:'Przerwa między wiadomościami',scheduled:'Oczekuje na termin kroku',ready:'Gotowa — oczekuje na swoją kolej',missing_destination:'Brak danych kontaktowych dla tego kroku'};
 function deliveryTime(timestamp){return `<time datetime="${new Date(timestamp*1000).toISOString()}">${esc(new Intl.DateTimeFormat(uiLanguage==='en'?'en-GB':'pl-PL',{timeZone:'Europe/Warsaw',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(timestamp*1000)))}</time>`}
 function messageDeliveryExplanation(message){
  if(message.delivery_simulated)return '';
@@ -62,21 +62,37 @@ function campaignMessagesPagination(p){
 function campaignMessageRemoveButton(message,disabled){
  return `<button type="button" class="link danger" data-message-delete-one="${message.id}" ${disabled||message.status==='sending'?'disabled':''}>Usuń rekord</button>`;
 }
+function campaignRecipientEffectiveStatus(person){
+ return person.status==='active'?person.campaign_status||person.status:person.status;
+}
+function campaignRecipientStatusButton(person){
+ return person.status==='deleted'?'':`<button type="button" class="link" data-campaign-recipient-status="${person.id}">Status w kampanii</button>`;
+}
+function campaignTileStepLabel(message,stepName){
+ const channel=sequenceChannels[message.delivery_channel];
+ const name=stepName||message.subject||String(message.position+1);
+ const body=message.body?.trim().replace(/\s+/g,' ')||'';
+ const excerpt=body.length>160?body.slice(0,160).trimEnd()+'…':body;
+ return `<small class="campaign-message-step-name" ${excerpt?`title="${esc(excerpt)}"`:''}><span>${esc(channel?.label||'Krok')}</span> — <span data-no-translate>${esc(name)}</span></small>`;
+}
 function renderCampaignMessageContactTiles(w,data){
  const root=$('#campaign-messages [data-campaign-message-contacts]');if(!root)return;
  if(!data){root.innerHTML='<p class="hint" role="status">Wczytuję odbiorców…</p>';return}
  const page=campaignMessagePage(w.id);
  const disableDelete=page.busy||page.loading||state.campaigns.find(c=>c.id===w.id)?.status==='active';
  const sentIds=new Set(data.summary.sent_contact_ids);
+ const stepNames=new Map(data.steps.map(step=>[step.position,step.subject?.trim()]));
  root.innerHTML=`${data.total?campaignRecipientPagination(w,data.total,'message-contact'):''}
   <div class="campaign-message-contact-grid">${data.recipients.map(person=>{
    const sent=sentIds.has(person.id)||person.messages.some(message=>message.status==='sent');
-   return `<article class="campaign-message-contact" data-delivery="${sent?'sent':'unsent'}">
+   const status=campaignRecipientEffectiveStatus(person),paused=status==='paused',blocked=status==='blocked';
+   return `<article class="campaign-message-contact" data-delivery="${sent?'sent':'unsent'}" ${paused?'data-contact-paused':blocked?'data-contact-blocked':''}>
     <strong data-no-translate>${esc(person.name||person.email)}</strong><small data-no-translate>${esc(person.email)}</small>
     ${person.company?`<small data-no-translate>${esc(person.company)}</small>`:''}
-    <span class="campaign-message-contact-status">${sent?'Wysłano':'Jeszcze nie wysłano'}</span>
+    <span class="campaign-message-contact-status">${paused?'<strong>Wstrzymany</strong> · ':blocked?'<strong>Zablokowany</strong> · ':''}<span>${sent?'Wysłano':'Jeszcze nie wysłano'}</span></span>
+    ${campaignRecipientStatusButton(person)}
     ${person.messages.length?`<div class="campaign-message-contact-actions">${person.messages.map(message=>`
-      <div>${person.messages.length>1?`<small><span>Krok</span> ${message.position+1}</small>`:''}
+      <div>${campaignTileStepLabel(message,stepNames.get(message.position))}
       <button type="button" class="link" data-action="message" data-id="${message.id}">Podgląd / edycja</button>${campaignMessageRemoveButton(message,disableDelete)}${campaignCallAction(message)}</div>`).join('')}</div>`:''}
    </article>`;
   }).join('')||'<p class="hint">Brak pasujących odbiorców</p>'}</div>`;

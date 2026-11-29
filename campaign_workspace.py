@@ -29,7 +29,8 @@ def read(db,campaign_id,page=1,size=25):
                 pass
         steps=[dict(row) for row in c.execute('SELECT * FROM steps WHERE campaign_id=? ORDER BY position',(campaign_id,))]
         eligible=campaign_edit.recipients(c,campaign)
-        targets={row['id']:dict(row) for row in eligible}
+        statuses=campaign_edit.recipient_statuses(c,campaign_id)
+        targets={row['id']:dict(row) for row in campaign_edit.recipients(c,campaign,include_locally_stopped=True)} if statuses else {row['id']:dict(row) for row in eligible}
         counts={row['status']:row['count'] for row in c.execute('SELECT status,COUNT(*) AS count FROM messages WHERE campaign_id=? AND deleted=0 GROUP BY status',(campaign_id,))}
         metadata=[dict(row) for row in c.execute('SELECT m.*,t.email FROM messages m LEFT JOIN contacts t ON t.id=m.contact_id WHERE m.campaign_id=? AND m.deleted=0 ORDER BY m.id',(campaign_id,))]
         fingerprint_metadata=[{key:row[key] for key in ('id','contact_id','position','subject','body','email')} for row in metadata]
@@ -53,6 +54,7 @@ def read(db,campaign_id,page=1,size=25):
         selected={row['id'] for row in eligible}
         for person in people:
             person['tags']=json.loads(person['tags']);person['selected']=person['id'] in selected
+            person['campaign_status']=statuses.get(person['id'])
             person['messages']=[message for message in messages if message['contact_id']==person['id']]
         sent=c.execute("SELECT COUNT(*),COUNT(DISTINCT contact_id) FROM messages WHERE campaign_id=? AND status='sent'",(campaign_id,)).fetchone()
         replies=c.execute('SELECT COUNT(*),COUNT(DISTINCT contact_id) FROM replies WHERE campaign_id=?',(campaign_id,)).fetchone()

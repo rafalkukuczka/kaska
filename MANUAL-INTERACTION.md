@@ -4,10 +4,10 @@ Manual interaction campaigns are authored in Katie and run from the **Manual int
 
 ## Configure a campaign
 
-1. Create or edit a campaign and choose **Manual interaction · rozszerzenie Katie Outreach** as its channel.
-2. Add a scenario for every site structure used by the campaign. Enter the exact domain, an HTTPS starting URL, and plain-language instructions.
+1. In the campaign's **Sekwencja** editor, choose **Manual interaction** as the channel for each step that runs a browser task.
+2. Open **Scenariusze na stronach** inside a **Manual interaction** step and add a scenario for every site structure used by the campaign. Enter the exact domain, an HTTPS starting URL, and plain-language instructions.
 3. Use **Zbuduj kroki z AI**, review the generated JSON action plan and its equivalent JavaScript preview, and correct selectors for that site. To submit a LinkedIn search with Enter, use `fill` followed by `pressEnter` with the same search input selector.
-4. Add the scenario. Repeat for other domains, then save the campaign.
+4. Add the scenario and repeat for other domains. To test a browser task, open **Podgląd i symulacja** on its step, choose the contact, and click **Wyślij symulację**. Then save the campaign.
 5. Prepare the campaign tasks, review them, and activate the queue.
 6. Start the queue from the campaign in Katie. Its status appears in **Kolejka scenariuszy** and the extension's **Manual interaction** tab.
 

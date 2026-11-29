@@ -1,5 +1,6 @@
 let reportsDays=7,reportsSnapshot=null,reportsKey='',reportsLoading=false,reportsError='',reportsUpdated=0,reportsRequest=0,reportsController=null;
 let reportsCostPage=1,reportsCostMetric='cost';
+let dashboardOpenAI=null,dashboardCostMetric='cost';
 const reportsChartTypeKey='kaska-openai-chart-type';
 let reportsChartType='area';
 try{if(localStorage.getItem(reportsChartTypeKey)==='bar')reportsChartType='bar'}catch{}
@@ -74,7 +75,7 @@ function logErrorReport(report,width,expanded){
  </section>`;
 }
 
-function openAIReport(report){
+function openAIReport(report,metric=reportsCostMetric){
  if(!report)return '';
  const {totals,requests,page,pages}=report;
  const locale=uiLanguage==='en'?'en-GB':'pl-PL';
@@ -86,8 +87,8 @@ function openAIReport(report){
   <div class="panel-head"><h2>Koszty OpenAI</h2>
     ${requests.length?`<div class="reports-ai-chart-controls">
     <label class="reports-ai-metric" for="reports-ai-metric"><span>Wykres</span><select id="reports-ai-metric">
-      <option value="cost" ${reportsCostMetric==='cost'?'selected':''}>Koszt zapytania</option>
-      <option value="duration" ${reportsCostMetric==='duration'?'selected':''}>Czas odpowiedzi</option>
+      <option value="cost" ${metric==='cost'?'selected':''}>Koszt zapytania</option>
+      <option value="duration" ${metric==='duration'?'selected':''}>Czas odpowiedzi</option>
     </select></label>
     <label class="reports-ai-metric" for="reports-ai-chart-type"><span>Typ wykresu</span><select id="reports-ai-chart-type">
       <option value="bar" ${reportsChartType==='bar'?'selected':''}>Słupkowy</option>
@@ -113,9 +114,10 @@ function openAIReport(report){
 }
 
 function renderOpenAIReportChart(){
- const root=$('#reports-ai-chart'),rows=reportsSnapshot?.openai_usage?.requests;
+ const dashboard=view==='dashboard';
+ const root=$('#reports-ai-chart'),rows=(dashboard?dashboardOpenAI?.data:reportsSnapshot?.openai_usage)?.requests;
  if(!root||!rows?.length)return;
- const isCost=reportsCostMetric==='cost';
+ const isCost=(dashboard?dashboardCostMetric:reportsCostMetric)==='cost';
  const isBar=reportsChartType==='bar';
  const value=row=>isCost?(row.cost_usd===null?null:Number(row.cost_usd)):row.duration_ms===null?null:row.duration_ms/1000;
  const ordered=[...rows].reverse();
@@ -180,7 +182,10 @@ function renderOpenAIReportChart(){
 }
 
 document.addEventListener('change',event=>{
- if(event.target.id==='reports-ai-metric')reportsCostMetric=event.target.value;
+ if(event.target.id==='reports-ai-metric'){
+  if(view==='dashboard')dashboardCostMetric=event.target.value;
+  else reportsCostMetric=event.target.value;
+ }
  else if(event.target.id==='reports-ai-chart-type'){
   reportsChartType=event.target.value;
   try{localStorage.setItem(reportsChartTypeKey,reportsChartType)}catch{}
@@ -189,20 +194,57 @@ document.addEventListener('change',event=>{
  syncLanguages();
 });
 document.addEventListener('click',event=>{
+ if(view==='dashboard'&&event.target.closest('[data-dashboard-openai-retry]')){loadDashboardOpenAI(dashboardOpenAI);return}
  const button=event.target.closest('[data-ai-cost-page]');
- if(!button||reportsLoading)return;
- reportsCostPage=Number(button.dataset.aiCostPage);
+ if(!button)return;
+ const page=Number(button.dataset.aiCostPage);
+ if(view==='dashboard'){loadDashboardOpenAI(dashboardOpenAI,page);return}
+ if(reportsLoading)return;
+ reportsCostPage=page;
  loadReports();
 });
 let openAIChartResize;
 window.addEventListener('resize',()=>{
  cancelAnimationFrame(openAIChartResize);
- if(view==='reports'&&state)openAIChartResize=requestAnimationFrame(()=>{
+ if(['dashboard','reports'].includes(view)&&state)openAIChartResize=requestAnimationFrame(()=>{
   renderOpenAIReportChart();
   renderLogErrorReport();
   syncLanguages();
  });
 });
+function renderDashboardOpenAI(){
+ const root=$('#dashboard-openai-report');if(!root)return;
+ const projectId=state.seller_project.id,days=dashboardActivityDays,key=JSON.stringify([projectId,days,simulationEpoch]);
+ if(dashboardOpenAI?.key!==key){
+  dashboardOpenAI?.controller?.abort();
+  dashboardOpenAI={key,projectId,days,page:1,data:null,error:false,updated:0,loading:false};
+ }
+ const {data,error,updated,loading}=dashboardOpenAI;
+ const markup=data&&!error?openAIReport(data,dashboardCostMetric):`<section class="panel reports-openai"><h2>Koszty OpenAI</h2>${error?
+  '<p class="hint" role="alert">Nie udało się wczytać kosztów OpenAI.</p><button type="button" class="secondary" data-dashboard-openai-retry>Spróbuj ponownie</button>':
+  '<p class="hint" role="status">Wczytywanie raportów…</p>'}</section>`;
+ if(root.openAIMarkup!==markup){root.innerHTML=markup;root.openAIMarkup=markup}
+ renderOpenAIReportChart();
+ if(!loading&&!error&&Date.now()-updated>30000)void loadDashboardOpenAI(dashboardOpenAI);
+}
+async function loadDashboardOpenAI(report,page=report?.page){
+ if(!report||report.loading)return;
+ report.loading=true;
+ report.controller=new AbortController();
+ try{
+  const response=await fetch('/api/reports/openai?'+new URLSearchParams({days:report.days,cost_page:page}),{signal:report.controller.signal});
+  const result=await response.json();
+  if(!response.ok||result.project_id!==report.projectId)throw Error('Invalid report');
+  report.data=result.openai_usage;
+  report.page=report.data.page;
+  report.updated=Date.now();
+  report.error=false;
+ }catch(error){if(error.name!=='AbortError')report.error=true}
+ finally{
+  report.loading=false;
+  if(report===dashboardOpenAI&&view==='dashboard'){renderDashboardOpenAI();syncLanguages()}
+ }
+}
 async function loadReports(){
  if(reportsLoading)return;
  reportsLoading=true;reportsError='';

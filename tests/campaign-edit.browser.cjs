@@ -48,6 +48,13 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await page.locator('#build-material-mode').selectOption('document');
   const outgoingRef='project:'+outgoing.documents.find(row=>row.name==='Outgoing.txt').digest;
   await page.locator('#builder-attachment').selectOption(outgoingRef);
+  const endNote='P.S. The technical checklist is available on request.';
+  const emailLength=page.locator('#build-email-length');
+  assert.deepEqual(await emailLength.locator('option').evaluateAll(options=>options.map(option=>option.value)),['short','long','concise']);
+  await emailLength.selectOption('concise');
+  await page.locator('#build-message-end-note').fill(endNote);
+  const preview=await page.evaluate(()=>api('campaign/preview',{...builderData(),preview_contact_id:state.contacts[0].id}));
+  assert.ok(preview.body.endsWith('\n\n'+endNote));
   await page.locator('[data-builder-step="2"]').click();
   await page.locator('button[data-sequence-view=tree]').click();
   await page.locator('[data-flow-step="1"]').click();
@@ -70,6 +77,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await openSaved.click();
   await page.getByRole('heading',{name:'Edited campaign',exact:true}).waitFor();
   await page.locator('[data-action=edit-campaign]').click();
+  assert.equal(await page.locator('#build-message-end-note').inputValue(),endNote);
+  assert.equal(await emailLength.inputValue(),'concise');
   await page.locator('[data-builder-step="3"]').click();
   assert.equal(await page.locator('[data-builder=header-next]').innerText(),'Przygotuj wiadomości');
   const launch=page.locator('[data-builder=launch]');
@@ -92,6 +101,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await page.waitForFunction(id=>view==='campaigns'&&selectedCampaign===id&&campaignWorkspace(id).tab==='messages',id);
   await page.getByRole('heading',{name:'Edited campaign',exact:true}).waitFor();assert.equal(await page.evaluate(()=>state.campaigns.length),1);
   await page.waitForFunction(()=>campaignMessagePage(selectedCampaign).total===2);
+  assert.ok(await page.evaluate(note=>campaignMessagePage(selectedCampaign).messages.every(m=>m.body.endsWith('\n\n'+note)),endNote));
   assert.equal(await page.evaluate(()=>campaignHasReview(campaignWorkspace(selectedCampaign))),false);
   const seed=spawnSync('python',['-c',"import sqlite3,sys,time; c=sqlite3.connect(sys.argv[1]); c.execute(\"UPDATE messages SET status='sent',sent_at=?,message_id='<test>' WHERE campaign_id=? AND position=0\",(time.time(),int(sys.argv[2]))); c.execute(\"UPDATE campaigns SET status='active' WHERE id=?\",(int(sys.argv[2]),)); c.commit()",path.join(data,'katie.sqlite3'),String(id)],{encoding:'utf8'});
   assert.equal(seed.status,0,seed.stderr);await page.evaluate(async()=>refresh());
@@ -142,15 +152,46 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   assert.match(await page.locator('#offer-draft-text').inputValue(),/Oferta projektu[\s\S]+Platform services[\s\S]+Machine servicing/);
   assert.equal(await page.locator('#build-offer').inputValue(),'Oferta projektu');
   await page.locator('[data-apply-offer-draft]').click();
-  await page.locator('[data-builder-step="3"]').click();
-  await page.locator('#build-channel').selectOption('manual');
-  await page.locator('[data-manual-action=add]').click();
+  await page.locator('[data-builder-step="2"]').click();
+  await page.locator('button[data-sequence-view=list]').click();
+  await page.locator('[data-sequence-list-add] [data-step-type=email]').click();
+  const steps=page.locator('#steps .step');
+  await steps.first().locator('[name=step_channel]').selectOption('manual');
+  assert.equal(await steps.last().locator('[name=step_channel]').inputValue(),'email');
+  await steps.first().locator('[name=body]').fill('Witaj {{name}}');
+  assert.equal(await steps.last().locator('[data-manual-scenarios]').count(),0);
+  assert.equal(await page.locator('#manual-scenarios-panel').isVisible(),false);
+  await page.locator('button[data-sequence-view=tree]').click();
+  await page.locator('[data-flow-step="0"]').click();
+  await steps.first().getByRole('button',{name:'Scenariusze na stronach'}).click();
+  const scenarios=steps.first().locator('#manual-scenarios-panel');
+  await scenarios.locator('[data-manual-action=add]').click();
   await page.locator('#manual-domain').fill('www.linkedin.com');
   await page.locator('#manual-start-url').fill('www.linkedin.com/feed/');
   await page.locator('#manual-mode').selectOption('agent');
   await page.locator('#manual-instructions').fill('Znajdź kontakt.');
+  await page.locator('[data-builder-step="3"]').click();
+  await page.locator('[data-builder=save-draft]').click();
+  await scenarios.locator('#manual-scenario-title').waitFor();
+  assert.equal(await page.locator('#manual-instructions').inputValue(),'Znajdź kontakt.');
   await page.locator('[data-manual-action=save]').click();
   await page.locator('.manual-scenario-list').getByText('https://www.linkedin.com/feed/',{exact:true}).waitFor();
+  await page.evaluate(()=>{
+   window.addEventListener('message',event=>{
+    if(event.source!==window||event.data?.type!=='KATIE_MANUAL_SIMULATION_REQUEST')return;
+    window.testManualSimulation=event.data.simulation;
+    window.postMessage({type:'KATIE_MANUAL_SIMULATION_RESPONSE',id:event.data.id,response:{ok:true}},location.origin);
+   });
+  });
+  await steps.first().getByRole('button',{name:'Podgląd i symulacja'}).click();
+  await page.locator('[data-step-preview-simulate]').click();
+  await page.waitForFunction(()=>window.testManualSimulation);
+  assert.deepEqual(await page.evaluate(()=>[window.testManualSimulation.contact.name,window.testManualSimulation.body]),['Anna','Witaj Anna']);
+  await page.locator('#modal>button.close').click();
+  await page.locator('[data-builder-step="3"]').click();
+  assert.equal(await page.getByLabel('Tryb kampanii').count(),0);
+  assert.equal(await page.getByRole('button',{name:'Wyślij symulację'}).count(),0);
+  assert.equal(await page.locator('.manual-interaction-editor').isVisible(),false);
   const [created]=await Promise.all([
    page.waitForResponse(response=>response.url().endsWith('/api/campaigns')&&response.request().method()==='POST'),
    page.locator('[data-builder=save-draft]').click()
@@ -168,6 +209,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   assert.equal(await page.evaluate(()=>state.campaigns.length),2);
   const saved=await page.evaluate(id=>api('campaign/edit-data',{id}),savedId);
   assert.equal(saved.campaign.revision,3);
+  assert.equal(saved.campaign.channel,'mixed');
+  assert.deepEqual(saved.steps.map(step=>step.channel),['manual','email']);
   assert.equal(saved.campaign.offer_website,'https://buyer.example/');
   assert.deepEqual(JSON.parse(saved.campaign.offer_sources),['offer','documents','campaign_documents']);
   assert.match(saved.campaign.offer,/Machine servicing/);

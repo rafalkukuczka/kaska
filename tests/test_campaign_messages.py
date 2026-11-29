@@ -10,6 +10,49 @@ class MessageTests(unittest.TestCase):
     setUp=test_app.SystemTests.setUp
     tearDown=test_app.SystemTests.tearDown
 
+    def test_action_queue_spans_campaigns_and_retries_only_the_confirmed_email(self):
+        with app.db() as c:
+            project=app.project_scope.active(c)
+        other=shared_project.create(app.db,{'name':'Other project','share_contacts':True})
+        shared_project.select(app.db,{'project_id':project})
+        with app.db() as c:
+            c.execute("UPDATE campaigns SET status='paused' WHERE id=1")
+            c.executemany("INSERT INTO campaigns(id,name,offer,audience,created,project_id) VALUES(?,?,'Offer','ICP',0,?)",
+                          [(2,'Second',project),(3,'Private',other['id'])])
+            c.executemany("""INSERT INTO messages(id,campaign_id,contact_id,position,subject,body,due,status,message_id)
+                VALUES(?,?,1,0,'Subject','Body',1,?,?)""",
+                          [(1,1,'uncertain','<old>'),(2,2,'queued',None),(3,3,'queued',None)])
+            item={'id':1,'project_id':project,'message_id':'<old>','checked':True}
+            with self.assertRaises(ValueError):
+                campaign_messages.retry_email(c,{**item,'message_id':'<different>'})
+        self.assertEqual([row['id'] for row in campaign_messages.action_page(app.db,'','','',1)['messages']], [1,2])
+        self.assertEqual([row['id'] for row in campaign_messages.action_page(app.db,'','email','attention',1)['messages']], [1])
+        with app.db() as c:
+            campaign_messages.retry_email(c,item)
+            with self.assertRaises(ValueError):
+                campaign_messages.retry_email(c,item)
+            self.assertEqual([r[0] for r in c.execute('SELECT status FROM messages ORDER BY id')], ['queued']*3)
+
+    def test_redial_records_a_separate_attempt_and_preserves_the_original_step(self):
+        with app.db() as c:
+            project=app.project_scope.active(c)
+            c.execute("UPDATE campaigns SET status='active',channel='mixed' WHERE id=1")
+            c.execute("UPDATE steps SET channel='phone' WHERE campaign_id=1 AND position=0")
+            c.execute("UPDATE contacts SET research_data=? WHERE id=1", ('{"work_phone":"+48 123 456 789"}',))
+            c.execute("""INSERT INTO messages(id,campaign_id,contact_id,position,subject,body,due,status,sent_at)
+                         VALUES(1,1,1,0,'Call','Script',10,'sent',20)""")
+            c.execute("""INSERT INTO phone_campaign_calls(campaign_id,contact_id,position,outcome,created)
+                         VALUES(1,1,0,'no_answer',20)""")
+        self.assertEqual(campaign_messages.action_page(app.db,'','phone','attention',1)['total'],1)
+        with app.db() as c:
+            item={'id':1,'project_id':project,'redial_id':0,'outcome':'answered'}
+            campaign_messages.record_redial(c,item,app.phone_campaigns.dial_number)
+            with self.assertRaises(ValueError):
+                campaign_messages.record_redial(c,item,app.phone_campaigns.dial_number)
+            self.assertEqual(c.execute('SELECT outcome FROM phone_campaign_calls').fetchone()[0],'no_answer')
+            self.assertEqual(c.execute('SELECT sent_at FROM messages WHERE id=1').fetchone()[0],20)
+        self.assertEqual(campaign_messages.action_page(app.db,'','phone','attention',1)['total'],0)
+
     def test_contact_history_keeps_deleted_queues_and_respects_project_scope(self):
         other=shared_project.create(app.db,{'name':'Other project','share_contacts':True})
         with app.db() as c:

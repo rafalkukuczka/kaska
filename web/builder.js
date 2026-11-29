@@ -3,14 +3,6 @@ const builderDraftKey=()=>'campaign-builder-draft:'+state.seller_project.id+(bui
  (state.simulation_generation?':simulation:'+state.simulation_generation:'');
 let builderStep=0;
 function builderContacts(){return [...new Map([...(builderEditing?.selected_contacts||[]),...state.contacts].map(contact=>[contact.id,contact])).values()]}
-function useIndividualChannels(changedControl){
- const mode=$('#build-channel');
- if(mode.value!=='manual')return;
- for(const control of $('#steps').querySelectorAll('[name=step_channel]')){
-  if(control!==changedControl)control.value='manual';
- }
- mode.value='email';
-}
 const builderStages=['Odbiorcy','Oferta','Sekwencja','Ustawienia'];
 function campaignAudience(c){if(c.audience_mode==='tags')return translateUiText('Tagi')+': '+contactTags(c.audience_tags).join('; ');if(c.audience_mode==='group')return translateUiText('Tagi')+': '+c.target_group;if(c.audience_mode==='selected')return `Wybrane kontakty (${JSON.parse(c.contact_ids).length})`;return 'Wszystkie aktywne kontakty'}
 function campaignRecipientNotice(c){if(c.audience_mode==='tags')return translateUiText('Odbiorcy według tagów:')+' '+contactTags(c.audience_tags).join('; ')+' · '+translateUiText(c.tag_match==='all'?'Wszystkie wybrane tagi (I)':'Dowolny z wybranych tagów (LUB)');if(c.audience_mode==='group')return translateUiText('Przygotowanie obejmuje aktywne kontakty należące do wybranej grupy w chwili generowania.')+' '+translateUiText('Grupa docelowa')+': '+c.target_group+'.';if(c.audience_mode==='selected')return 'Przygotowanie obejmuje wyłącznie wybrane, nadal aktywne kontakty. Lista jest zapisana w kampanii.';return 'Przygotowanie obejmuje wszystkie aktywne kontakty w bazie w chwili generowania.'}
@@ -107,11 +99,11 @@ function openCampaignBuilder(editing=null){
   <form id="campaign-form" class="builder-form">
     <div class="actions builder-small-actions builder-project-import"><button type="button" class="secondary" data-builder="import-project">Importuj z projektu</button><span class="hint" data-no-translate>${esc(sellerProject().name||'')}</span></div>
     <section data-stage="0"><span class="section-label">01 / ODBIORCY</span><h1>Z kim chcesz porozmawiać?</h1><p class="muted">Oferta i grupa docelowa są ustalane osobno dla każdej kampanii.</p><label for="build-name">Nazwa kampanii</label><input id="build-name" name="name" required placeholder="np. Wprowadzenie nowej usługi"><label for="build-audience">Opis grupy docelowej</label><input id="build-audience" name="audience" placeholder="Stanowiska, firmy, potrzeby…"><label for="build-mode">Sposób doboru odbiorców</label><select id="build-mode" name="audience_mode"><option value="tags" ${(state.contact_tags||[]).length?'selected':''}>Według tagów</option><option value="all" ${!(state.contact_tags||[]).length?'selected':''}>Wszystkie aktywne kontakty w bazie</option><option value="selected">Wybrane kontakty</option></select><p id="builder-recipient-hint" class="builder-recipient-count" role="status"><span>Kontakty do obsłużenia:</span> <strong data-recipient-count>0</strong></p><div id="builder-target-tags" hidden><fieldset class="campaign-tag-picker"><legend>Tagi odbiorców</legend>${(state.contact_tags||[]).map(tag=>`<label class="check"><input type="checkbox" name="audience_tags" value="${esc(tag)}"><span data-no-translate>${esc(tag)}</span></label>`).join('')||'<p class="hint">Najpierw dodaj tagi do kontaktów.</p>'}</fieldset><label for="build-tag-match">Sposób dopasowania tagów</label><select id="build-tag-match" name="tag_match"><option value="any">Dowolny z wybranych tagów (LUB)</option><option value="all">Wszystkie wybrane tagi (I)</option></select><p class="hint">Kontakt bierze udział w kampanii tylko raz, nawet gdy pasuje do kilku tagów.</p></div><div id="builder-recipients" class="recipient-picker" hidden>${contacts.map(c=>`<label class="check"><input type="checkbox" name="contact_ids" value="${c.id}"><span><strong>${esc(c.name)}</strong><small>${esc(c.company)} · ${esc(c.email)}</small></span></label>`).join('')||'<p class="hint">Najpierw dodaj kontakty w zakładce Kontakty.</p>'}</div></section>
-    <section data-stage="1" hidden><span class="section-label">02 / OFERTA</span><h1>Co wyróżnia Twoją ofertę?</h1><p class="muted">Zaimportuj ofertę projektu lub przygotuj własną ofertę dla tej kampanii.</p><label for="company-url">Strona firmy, w imieniu której piszesz</label><input id="company-url" name="website" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="firma.pl"><div class="actions builder-small-actions"><button type="button" class="secondary" data-builder="discover">↗ Pobierz ofertę i materiały</button></div><p id="research-status" class="hint">Brak domyślnej firmy. Każda domena ma oddzielną bibliotekę materiałów.</p>${offerSourceControls(true)}<label for="build-offer">Co oferujesz i jaką korzyść daje to klientowi?</label><textarea id="build-offer" name="offer" rows="5" required placeholder="Opisz konkretny produkt lub usługę."></textarea>${refineControls('offer')}${sellingPointsSection('builder')}<label for="build-cta">Wezwanie do działania</label><input id="build-cta" name="cta" placeholder="np. Umów rozmowę"><label for="build-cta-url">Link do następnego kroku (opcjonalnie)</label><input id="build-cta-url" name="cta_url" type="url" placeholder="https://twoja-firma.pl/kontakt"><label for="build-material-mode">Materiał dla odbiorcy</label><select id="build-material-mode" name="material_mode"><option value="none">Bez dodatkowego materiału</option><option value="auto">Dobierz ze strony według kontekstu odbiorcy</option><option value="manual">Wybiorę artykuł lub case study</option><option value="document" disabled>Wyślę dokument jako załącznik</option></select><input type="hidden" name="attachment_ref"><div id="builder-material-list"></div><div id="builder-attachment-upload" hidden><label for="builder-attachment-file">Dodaj plik jako załącznik</label><input type="file" id="builder-attachment-file" accept=".pdf,.docx,.txt,.md" aria-describedby="builder-attachment-hint builder-attachment-status"><p class="hint" id="builder-attachment-hint">PDF, DOCX, TXT lub MD. Maksymalnie 6 MB na plik.</p><p class="hint" id="builder-attachment-status" role="status"></p></div><p class="hint" id="builder-attachment-channel-hint" hidden>Załączniki są dostępne dla kampanii e-mail.</p><p class="hint">Automatyczny dobór korzysta z podobieństwa słów w stanowisku, notatkach, grupie docelowej. Bez dopasowania nie dodaje linku. Wybór ręczny dołącza jeden z wybranych materiałów.</p></section>
+    <section data-stage="1" hidden><span class="section-label">02 / OFERTA</span><h1>Co wyróżnia Twoją ofertę?</h1><p class="muted">Zaimportuj ofertę projektu lub przygotuj własną ofertę dla tej kampanii.</p><label for="company-url">Strona firmy, w imieniu której piszesz</label><input id="company-url" name="website" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="firma.pl"><div class="actions builder-small-actions"><button type="button" class="secondary" data-builder="discover">↗ Pobierz ofertę i materiały</button></div><p id="research-status" class="hint">Brak domyślnej firmy. Każda domena ma oddzielną bibliotekę materiałów.</p>${offerSourceControls(true)}<label for="build-offer">Co oferujesz i jaką korzyść daje to klientowi?</label><textarea id="build-offer" name="offer" rows="5" required placeholder="Opisz konkretny produkt lub usługę."></textarea>${refineControls('offer')}${sellingPointsSection('builder')}<label for="build-cta">Wezwanie do działania</label><input id="build-cta" name="cta" placeholder="np. Umów rozmowę"><label for="build-cta-url">Link do następnego kroku (opcjonalnie)</label><input id="build-cta-url" name="cta_url" type="url" placeholder="https://twoja-firma.pl/kontakt"><label for="build-material-mode">Materiał dla odbiorcy</label><select id="build-material-mode" name="material_mode"><option value="none">Bez dodatkowego materiału</option><option value="auto">Dobierz ze strony według kontekstu odbiorcy</option><option value="manual">Wybiorę artykuł lub case study</option><option value="document" disabled>Wyślę dokument jako załącznik</option></select><input type="hidden" name="attachment_ref"><div id="builder-material-list"></div><div id="builder-attachment-upload" hidden><label for="builder-attachment-file">Dodaj plik jako załącznik</label><input type="file" id="builder-attachment-file" accept=".pdf,.docx,.txt,.md" aria-describedby="builder-attachment-hint builder-attachment-status"><p class="hint" id="builder-attachment-hint">PDF, DOCX, TXT lub MD. Maksymalnie 6 MB na plik.</p><p class="hint" id="builder-attachment-status" role="status"></p></div><p class="hint" id="builder-attachment-channel-hint" hidden>Załączniki są dostępne dla kampanii e-mail.</p><p class="hint">Automatyczny dobór korzysta z podobieństwa słów w stanowisku, notatkach, grupie docelowej. Bez dopasowania nie dodaje linku. Wybór ręczny dołącza jeden z wybranych materiałów.</p><label for="build-email-length">Długość e-maila</label><select id="build-email-length" name="email_length" aria-describedby="build-email-length-hint"><option value="short">Krótki</option><option value="long">Długi</option><option value="concise">Zwięzły (3 zdania)</option></select><p id="build-email-length-hint" class="hint">Ustawienie dotyczy treści przygotowywanej przez AI. Podpis, linki i własne uwagi są dodawane osobno.</p><label for="build-message-end-note">Uwagi na końcu wiadomości (opcjonalnie)</label><textarea id="build-message-end-note" name="message_end_note" rows="3" maxlength="2000" aria-describedby="build-message-end-note-hint"></textarea><p id="build-message-end-note-hint" class="hint">Wpisany tekst pojawi się na końcu treści każdej wiadomości w kampanii.</p></section>
     <section data-stage="2" hidden><span class="section-label">03 / SEKWENCJA</span><h1>Zaplanuj kolejne kontakty.</h1><p class="muted">Wybierz kanał dla każdego bloczka. W jednej sekwencji możesz połączyć e-mail, LinkedIn i telefon.</p><div id="sequence-map" class="sequence-map"></div><div class="flow-start">○ Aktywny odbiorca</div><div id="steps"></div><div class="actions" data-sequence-list-add>${Object.entries(sequenceChannels).map(([key,definition])=>`<button type="button" class="secondary" data-builder="add-step" data-step-type="${key}">+ ${definition.label}</button>`).join('')}</div><p class="hint">Różnica między dniami kroków wyznacza przerwę po wykonaniu poprzedniego kroku. Zmienne: {{name}}, {{company}}, {{offer}}, {{signal_title}}, {{material_title}}, {{material_url}}, {{cta}}.</p></section>
-    <section data-stage="3" hidden><span class="section-label">04 / USTAWIENIA</span><h1>Sprawdź, zanim ruszysz.</h1><p class="muted">Zapisz kampanię jako szkic, przygotuj wiadomości i sprawdź je przed wysyłką.</p><label for="build-channel">Tryb kampanii</label><select id="build-channel" name="channel"><option value="email">Kanały z bloczków sekwencji</option></select><div id="builder-summary"></div><p class="hint">LinkedIn obsłużysz ręcznie w Outreach, a wynik telefonu zapiszesz w kolejce wiadomości kampanii.</p><div class="builder-checks"><p>✓ Zatrzymanie sekwencji po odpowiedzi i rezygnacji</p><p>✓ Sprawdzenie wiadomości przed wysyłką</p></div><button class="primary" type="submit">Zapisz szkic kampanii</button></section>
+    <section data-stage="3" hidden><span class="section-label">04 / USTAWIENIA</span><h1>Sprawdź, zanim ruszysz.</h1><p class="muted">Zapisz kampanię jako szkic, przygotuj wiadomości i sprawdź je przed wysyłką.</p><div id="builder-summary"></div><p class="hint">LinkedIn obsłużysz ręcznie w Outreach, a wynik telefonu zapiszesz w kolejce wiadomości kampanii.</p><div class="builder-checks"><p>✓ Zatrzymanie sekwencji po odpowiedzi i rezygnacji</p><p>✓ Sprawdzenie wiadomości przed wysyłką</p></div><button class="primary" type="submit">Zapisz szkic kampanii</button></section>
     <div class="builder-footer"><button type="button" class="secondary" data-builder="prev">Wstecz</button><span id="builder-stage-count">Krok 1 z 4</span><button type="button" class="primary" data-builder="next">Zapisz i przejdź dalej →</button></div>
-  </form><section class="builder-preview"><div class="builder-pitch-visual" aria-hidden="true"><div class="cradle"><i></i><i></i><i></i><i></i><i></i></div></div><div class="preview-heading"><span class="section-label">PODGLĄD DLA ODBIORCY</span><span class="badge gray">Szkic</span></div><label for="preview-contact">Kontakt</label><select id="preview-contact">${builderPreviewContactOptions(contacts)}</select><label for="preview-step">Krok sekwencji</label><select id="preview-step"><option value="0">Pierwsza wiadomość</option></select><button class="secondary" data-builder="preview">↻ Odśwież podgląd</button><div id="builder-preview-content"><div class="preview-art"><span>✉</span></div><h2>Dobry kontekst.<br>Lepsza rozmowa.</h2><p>Uzupełnij ofertę i sekwencję, aby zobaczyć wiadomość dla konkretnej osoby.</p></div><p class="hint">Podgląd personalizuje szablon. Generowanie przez AI, jeśli podłączone, następuje podczas przygotowania wiadomości.</p></section></div>`;
+  </form></div>`;
   mountManualInteractionBuilder();
   bindSellingPoints($('#campaign-form'));bindWebsiteActions($('#campaign-form'));
   addStep();decorateBuilderSteps();
@@ -122,13 +114,8 @@ function openCampaignBuilder(editing=null){
   $('#build-mode').onchange=()=>{updateRecipientHint();persistBuilder()};
   $('#builder-target-tags').onchange=()=>{updateRecipientHint();persistBuilder()};
   $('#build-material-mode').onchange=()=>{renderBuilderMaterials();persistBuilder()};
-  $('#build-channel').addEventListener('change',event=>{
-   if(event.target.value==='manual')$('#steps').querySelectorAll('[name=step_channel]').forEach(control=>control.value='manual');
-   decorateBuilderSteps();renderBuilderMaterials();persistBuilder();
-  });
   $('#steps').addEventListener('change',event=>{
    if(event.target.name!=='step_channel')return;
-   if(event.target.value!=='manual')useIndividualChannels(event.target);
    decorateBuilderSteps();renderBuilderMaterials();persistBuilder();
   });
   $('#company-url').onchange=()=>{renderBuilderMaterials();persistBuilder()};
@@ -171,13 +158,18 @@ function openCampaignBuilder(editing=null){
    savedLink.removeAttribute('href');
    if(form.offerSourcesBusy()){showError(translateUiText('Poczekaj na zakończenie pracy ze źródłami oferty.'));return}
    const prepare=builderStep===3&&e.submitter===prepareButton;
-   if(!validateBuilderSubmission(form,showError))return;
    if(hasUnappliedManualScenario()){
-    if(builderStep!==3)showBuilderStage(3);
+    const step=$('#manual-scenario-form').closest('.step');
+    builderSelectedStep=Array.from($('#steps').children).indexOf(step);
+    step.closest('[data-stage]').dataset.editing='true';
+    $('#sequence-condition-panel')?.remove();
+    showBuilderStage(2);
+    step.querySelector('[data-manual-scenarios][aria-expanded="false"]')?.click();
     $('#manual-scenario-title').focus();
     showError(translateUiText('Najpierw zastosuj zmiany scenariusza lub anuluj edycję.'));
     return;
    }
+   if(!validateBuilderSubmission(form,showError))return;
    saving=true;
    const headerButton=$('[data-builder=header-next]');
    const buttons=[saveButton,prepareButton,headerButton,launchButton];
@@ -311,17 +303,14 @@ function builderData(){
  data.conditions=builderConditions;data.assistant_note=$('#assistant-step-note')?.value||'';
  if(builderEditing)data.revision=builderEditing.campaign.revision;
  data.steps=[...f.querySelectorAll('#steps .step')].map(s=>({channel:builderStepChannel(s),delay_days:Number(s.querySelector('[name=delay]').value),subject:s.querySelector('[name=subject]').value,body:s.querySelector('[name=body]').value}));
- if(data.channel!=='manual'){
-  const channels=new Set(data.steps.map(step=>step.channel));
-  data.channel=builderEditing?.campaign.channel==='mixed'||channels.size>1||channels.has('phone')?'mixed':data.steps[0]?.channel||'email';
- }
+ const channels=new Set(data.steps.map(step=>step.channel));
+ data.channel=builderEditing?.campaign.channel==='mixed'||channels.size>1||channels.has('phone')?'mixed':data.steps[0]?.channel||'email';
  return data;
 }
 function persistBuilder(){syncWebsiteActions($('#campaign-form'));try{localStorage.setItem(builderDraftKey(),JSON.stringify(builderData()))}catch{}}
 function restoreBuilder(draft){
  if(Array.isArray(draft.conditions))builderConditions=draft.conditions;
  const f=$('#campaign-form');if(draft.audience_mode==='group')draft={...draft,audience_mode:'tags',audience_tags:contactTags(draft.target_group)};for(const [key,value] of Object.entries(draft)){const el=f.elements[key];if(el&&typeof value==='string'&&'value'in el)el.value=value}
- f.elements.channel.value=draft.channel==='manual'?'manual':'email';
  for(const el of f.querySelectorAll('[name=audience_tags]'))el.checked=(draft.audience_tags||[]).includes(el.value);
  for(const el of f.querySelectorAll('[name=contact_ids]'))el.checked=(draft.contact_ids||[]).includes(Number(el.value));
  if(draft.steps?.length){$('#steps').innerHTML='';for(const step of draft.steps.slice(0,6)){addStep(step.channel||(['linkedin','manual'].includes(draft.channel)?draft.channel:'email'));const row=$('#steps').lastElementChild;row.querySelector('[name=delay]').value=step.delay_days;row.querySelector('[name=subject]').value=step.subject;row.querySelector('[name=body]').value=step.body}decorateBuilderSteps()}
@@ -370,6 +359,10 @@ function renderBuilderMaterials(selected){
 }
 function selectedCampaignTags(){return [...document.querySelectorAll('[name=audience_tags]:checked')].map(input=>input.value)}
 function campaignContactMatchesTags(contact,tags,match){const own=contactTags(contact).map(tag=>tag.toLocaleLowerCase()),wanted=tags.map(tag=>tag.toLocaleLowerCase());return !!wanted.length&&(match==='all'?wanted.every(tag=>own.includes(tag)):wanted.some(tag=>own.includes(tag)))}
+function builderRecipients(mode,tags,match){
+ const selected=new Set([...document.querySelectorAll('[name=contact_ids]:checked')].map(input=>Number(input.value)));
+ return builderContacts().filter(c=>c.status==='active'&&!c.simulated&&(mode!=='tags'||campaignContactMatchesTags(c,tags,match))&&(mode!=='selected'||selected.has(c.id)));
+}
 function builderPreviewContactOptions(contacts){
  if(!contacts.length)return '<option value="">'+translateUiText('Brak aktywnych kontaktów')+'</option>';
  const normalize=value=>value.trim().replace(/\s+/g,' ').toLocaleLowerCase();
@@ -395,13 +388,9 @@ function updateRecipientHint(){
  $('#builder-target-tags').querySelectorAll('input,select').forEach(input=>input.disabled=mode!=='tags');
  $('#build-mode').setCustomValidity(mode==='tags'&&!tags.length?translateUiText('Wybierz co najmniej jeden tag odbiorców.'):'');
  $('#builder-recipients').hidden=mode!=='selected';
- const selected=new Set([...document.querySelectorAll('[name=contact_ids]:checked')].map(input=>Number(input.value)));
- const contacts=builderContacts().filter(c=>c.status==='active'&&!c.simulated&&(mode!=='tags'||campaignContactMatchesTags(c,tags,match))&&(mode!=='selected'||selected.has(c.id)));
+ const contacts=builderRecipients(mode,tags,match);
  const count=$('#builder-recipient-hint [data-recipient-count]');
  if(count.textContent!==String(contacts.length))count.textContent=contacts.length;
- const preview=$('#preview-contact'),previous=preview.value;
- preview.innerHTML=builderPreviewContactOptions(contacts);
- if(contacts.some(c=>String(c.id)===previous))preview.value=previous;
 }
 function decorateBuilderSteps(){
  const steps=[...document.querySelectorAll('#steps .step')];
@@ -412,37 +401,41 @@ function decorateBuilderSteps(){
   step.querySelector('[data-step-body-label]').textContent=channel==='phone'?'Skrypt lub notatka do rozmowy (opcjonalnie)':'Treść';
   step.querySelector('[name=body]').required=channel!=='phone';
   if(!step.querySelector('[data-builder=remove-step]'))step.insertAdjacentHTML('beforeend','<button type="button" class="link" data-builder="remove-step">Usuń krok</button>');
+  if(!step.querySelector('[data-builder=step-preview]'))step.querySelector('[data-builder=remove-step]').insertAdjacentHTML('beforebegin','<button type="button" class="secondary step-preview-button" data-builder="step-preview"></button>');
+  step.querySelector('[data-builder=step-preview]').textContent=translateUiText(channel==='manual'?'Podgląd i symulacja':'Podgląd');
+  const scriptButton=step.querySelector('[data-builder=phone-script]');
+  if(channel==='phone'&&!scriptButton)step.querySelector('[data-builder=step-preview]').insertAdjacentHTML('beforebegin',
+   `<button type="button" class="secondary step-preview-button" data-builder="phone-script">${translateUiText('Zbuduj skrypt')}</button>`);
+  if(channel!=='phone')scriptButton?.remove();
  });
  $('#campaign-form').syncManualChannel?.();
- steps.forEach(step=>{if(!step.querySelector('[data-builder=step-preview]'))step.querySelector('[data-builder=remove-step]').insertAdjacentHTML('beforebegin','<button type="button" class="secondary step-preview-button" data-builder="step-preview">Podgląd</button>')});
- if(builderEditing?.protected_position!==null&&builderEditing?.protected_position!==undefined)steps.forEach((step,index)=>{if(index<=builderEditing.protected_position){step.querySelectorAll('input,select,textarea,[data-builder=remove-step]').forEach(input=>input.disabled=true);step.dataset.sentStep='true'}});
+ if(builderEditing?.protected_position!==null&&builderEditing?.protected_position!==undefined)steps.forEach((step,index)=>{if(index<=builderEditing.protected_position){step.querySelectorAll('input,select,textarea,[data-builder=remove-step],[data-builder=phone-script]').forEach(input=>{if(!input.closest('.manual-interaction-editor'))input.disabled=true});step.dataset.sentStep='true'}});
  renderSequenceMap();
- const value=$('#preview-step')?.value||0;if($('#preview-step')){$('#preview-step').innerHTML=steps.map((_,i)=>`<option value="${i}">Wiadomość ${i+1}</option>`).join('');$('#preview-step').value=Math.min(Number(value),steps.length-1)}
 }
 async function previewBuilderStep(step){
  const form=$('#campaign-form'),projectId=state.seller_project.id,index=[...form.querySelectorAll('.step')].indexOf(step);
  if(index<0)return;
- const data=builderData(),selected=new Set(data.contact_ids),manual=builderStepChannel(step)==='manual';
- const options=[...$('#preview-contact').options].filter(option=>option.value&&(data.audience_mode!=='selected'||selected.has(Number(option.value))));
- const scenarios=manual&&!hasManualScenarioInEditor()?manualScenarioDrafts:[];
+ const manual=builderStepChannel(step)==='manual';
+ const contacts=builderRecipients($('#build-mode').value,selectedCampaignTags(),$('#build-tag-match').value);
+ const scenarios=manual&&!hasManualScenarioInEditor(step)?manualScenarioDrafts:[];
  const simulationControls=manual?`<section id="manual-send-simulation">
   ${scenarios.length>1?`<label for="manual-simulation-scenario">Scenariusz</label><select id="manual-simulation-scenario">${scenarios.map((scenario,i)=>`<option value="${i}" data-no-translate>${esc(scenario.domain)}</option>`).join('')}</select>`:''}
   <button type="button" class="secondary" data-step-preview-simulate disabled>${manualSendSimulationLabel}</button>
   </section>`:'';
- $('#modal-content').innerHTML=`<section data-step-preview><h2><span>Podgląd wiadomości</span> · ${index+1}</h2><label for="step-preview-contact">Kontakt</label><select id="step-preview-contact">${options.map(option=>`<option value="${esc(option.value)}" ${option.value===$('#preview-contact').value?'selected':''} data-no-translate>${esc(option.textContent)}</option>`).join('')}</select><button type="button" class="secondary" data-step-preview-refresh>Odśwież podgląd</button><p class="hint" data-step-preview-status role="status"></p><div data-step-preview-message></div>${simulationControls}</section>`;
+ $('#modal-content').innerHTML=`<section data-step-preview><h2><span>Podgląd wiadomości</span> · ${index+1}</h2><label for="step-preview-contact">Kontakt</label><select id="step-preview-contact">${builderPreviewContactOptions(contacts)}</select><button type="button" class="secondary" data-step-preview-refresh>Odśwież podgląd</button><p class="hint" data-step-preview-status role="status"></p><div data-step-preview-message></div>${simulationControls}</section>`;
  $('#modal').showModal();
  const host=$('[data-step-preview]'),contact=host.querySelector('select'),status=host.querySelector('[data-step-preview-status]'),message=host.querySelector('[data-step-preview-message]');
  const refreshButton=host.querySelector('[data-step-preview-refresh]'),simulateButton=host.querySelector('[data-step-preview-simulate]');
  const scenarioPicker=host.querySelector('#manual-simulation-scenario');
  let request=0,preview=null,sendingSimulation=false;
- if(!options.length){contact.disabled=true;refreshButton.disabled=true;status.textContent=translateUiText('Brak aktywnych kontaktów');return}
+ if(!contacts.length){contact.disabled=true;refreshButton.disabled=true;return}
  const sendSimulation=async()=>{
   if(!preview||sendingSimulation)return;
   sendingSimulation=true;
   simulateButton.disabled=true;
   try{
-   const scenario=hasManualScenarioInEditor()?readManualScenarioForm():scenarios[Number(scenarioPicker?.value??0)];
-   if(!scenario)throw Error('Dodaj scenariusz w ustawieniach kampanii.');
+   const scenario=hasManualScenarioInEditor(step)?readManualScenarioForm():scenarios[Number(scenarioPicker?.value??0)];
+   if(!scenario)throw Error(translateUiText('Dodaj scenariusz w bloczku Manual interaction.'));
    await sendManualSendSimulation(scenario,preview.recipient,preview.body,preview.variables);
    toast('Rozszerzenie uruchomiło symulację.');
   }catch(error){toast(error.message)}
@@ -466,8 +459,42 @@ async function previewBuilderStep(step){
  };
  contact.onchange=load;refreshButton.onclick=event=>run(event.currentTarget,load);await load();
 }
+function openBuilderPhoneScript(step){
+ const field=step.querySelector('[name=body]');
+ if(field.disabled||builderStepChannel(step)!=='phone')return;
+ const sections=['Powitanie','Cel rozmowy','Pytania do rozmówcy','Następny krok'];
+ const variables=[['name','Imię i nazwisko'],['company','Firma'],['offer','Oferta'],['cta','Wezwanie do działania']];
+ $('#modal-content').innerHTML=`<h2>Zbuduj skrypt rozmowy</h2><form id="builder-phone-script-form">
+  <label for="builder-phone-script">Skrypt rozmowy</label><textarea id="builder-phone-script" data-refine-field="script" maxlength="15000" rows="10">${esc(field.value)}</textarea>
+  <div class="actions"><button type="button" class="secondary" data-phone-script-outline>Dodaj plan rozmowy</button></div>
+  <fieldset><legend>Wstaw zmienną</legend><div class="actions">${variables.map(([key,label])=>`<button type="button" class="secondary" data-phone-script-variable="${key}">${label}</button>`).join('')}</div></fieldset>
+  ${refineControls('script')}
+  <div class="actions"><button type="submit" class="primary">Zastosuj skrypt</button><button type="button" class="secondary close">Anuluj</button></div>
+ </form>`;
+ const form=$('#builder-phone-script-form'),script=$('#builder-phone-script');
+ form.querySelector('[data-phone-script-outline]').onclick=()=>{
+  const outline=sections.map(section=>translateUiText(section)).join('\n\n');
+  script.setRangeText((script.value?'\n\n':'')+outline,script.value.length,script.value.length,'end');
+  script.focus();
+ };
+ form.querySelectorAll('[data-phone-script-variable]').forEach(button=>button.onclick=()=>{
+  script.setRangeText('{{'+button.dataset.phoneScriptVariable+'}}',script.selectionStart,script.selectionEnd,'end');
+  script.focus();
+ });
+ bindTextRefinement(script,null,'Skrypt dopracowany przez AI. Przeczytaj go przed rozmową.',form);
+ form.onsubmit=event=>{
+  event.preventDefault();
+  if(!field.isConnected||field.disabled||builderStepChannel(step)!=='phone')return;
+  if(script.value.length>15000){toast(translateUiText('Skrypt może mieć do 15000 znaków.'));return}
+  field.value=script.value;
+  field.dispatchEvent(new Event('input',{bubbles:true}));
+  $('#modal').close();
+ };
+ $('#modal').showModal();
+ syncLanguages();
+}
 function validateBuilderSubmission(form,showError){
- const field=[...form.elements].find(control=>control.willValidate&&
+ const field=[...form.elements].find(control=>control.willValidate&&!control.closest('#manual-scenario-form')&&
   (!control.validity.valid||(control.required&&control.matches('textarea,input:not([type]),input[type=text]')&&!control.value.trim())));
  if(!field)return true;
  const stage=field.closest('[data-stage]'),step=field.closest('#steps .step');
@@ -494,13 +521,12 @@ function updateBuilderLaunchButton(){
 }
 
 function showBuilderStage(stage){
- builderStep=Math.max(0,Math.min(3,stage));renderAssistantButtons();renderSequenceMap();$('.builder-preview').dataset.stageIndex=builderStep;document.querySelectorAll('[data-stage]').forEach(s=>s.hidden=Number(s.dataset.stage)!==builderStep);
- $('.builder-preview').hidden=builderStep<2;$('.builder-layout').dataset.stageIndex=builderStep;
+ builderStep=Math.max(0,Math.min(3,stage));renderAssistantButtons();renderSequenceMap();document.querySelectorAll('[data-stage]').forEach(s=>s.hidden=Number(s.dataset.stage)!==builderStep);
  document.querySelectorAll('[data-builder-step]').forEach(b=>{b.classList.toggle('selected',Number(b.dataset.builderStep)===builderStep);b.setAttribute('aria-current',Number(b.dataset.builderStep)===builderStep?'step':'false')});
  $('#builder-stage-count').textContent=`Krok ${builderStep+1} z 4`;document.querySelector('[data-builder=prev]').disabled=builderStep===0;document.querySelector('[data-builder=next]').hidden=builderStep===3;
  document.querySelector('[data-builder=header-next]').textContent=translateUiText(builderStep===3?'Przygotuj wiadomości':'Zapisz i przejdź dalej');
  updateBuilderLaunchButton();
- $('#builder-help').textContent=['Wybierz osoby, do których pasuje oferta. Każda kampania ma własną listę odbiorców.','Strona firmy może być źródłem oferty, argumentów i materiałów. Sprawdź pobraną treść przed wysyłką.','Zaplanuj pierwszy kontakt i kolejne wiadomości. Po prawej sprawdzisz wynik dla wybranego odbiorcy.','Zapisz kampanię lub przygotuj wiadomości. Gdy wiadomości są gotowe, możesz uruchomić kampanię z tego ekranu.'][builderStep];
+ $('#builder-help').textContent=['Wybierz osoby, do których pasuje oferta. Każda kampania ma własną listę odbiorców.','Strona firmy może być źródłem oferty, argumentów i materiałów. Sprawdź pobraną treść przed wysyłką.','Otwórz podgląd w bloczku, aby sprawdzić wiadomość dla wybranego odbiorcy.','Zapisz kampanię lub przygotuj wiadomości. Gdy wiadomości są gotowe, możesz uruchomić kampanię z tego ekranu.'][builderStep];
  if(builderStep===3){const d=builderData();$('#builder-summary').innerHTML=`<dl class="builder-summary"><dt>Kampania</dt><dd>${esc(d.name)||'Brak nazwy'}</dd><dt>Strona nadawcy</dt><dd>${esc(d.website)||'Oferta wpisana ręcznie'}</dd><dt>Odbiorcy</dt><dd>${d.audience_mode==='tags'?esc(translateUiText('Tagi')+': '+d.audience_tags.join('; ')+' · '+translateUiText(d.tag_match==='all'?'Wszystkie wybrane tagi (I)':'Dowolny z wybranych tagów (LUB)')):d.audience_mode==='selected'?d.contact_ids.length+' wybranych kontaktów':'Wszystkie aktywne kontakty'}</dd><dt>Sekwencja</dt><dd>${d.steps.map(s=>esc(translateUiText(sequenceChannels[s.channel].label))+' · '+s.delay_days).join(' → ')}</dd><dt>Materiały</dt><dd>${{none:'Bez materiałów',auto:'Dobór według kontekstu',manual:'Ręczny wybór',document:esc($('#builder-attachment')?.selectedOptions[0]?.textContent||translateUiText('Dokument do wysłania'))}[d.material_mode]}</dd></dl>`}
 }
 
@@ -522,29 +548,14 @@ document.addEventListener('click',e=>{
   if(action==='prev')showBuilderStage(builderStep-1);
   if(action==='import-project')importCampaignProject();
   if(action==='step-preview')await previewBuilderStep(b.closest('.step'));
-  if(action==='manual-simulation'){
-   const position=Number($('#preview-step').value),contactId=$('#preview-contact').value;
-   const step=$('#steps').children[position];
-   if(!step||builderStepChannel(step)!=='manual')throw Error('Wybierz zadanie w przeglądarce do symulacji.');
-   const fromEditor=hasManualScenarioInEditor();
-   if(!fromEditor&&manualScenarioDrafts.length>1){await previewBuilderStep($('#steps').children[position]);return}
-   const scenario=fromEditor?readManualScenarioForm():manualScenarioDrafts[0];
-   if(!scenario)throw Error('Dodaj scenariusz w ustawieniach kampanii.');
-   const recipient=builderContacts().find(item=>String(item.id)===contactId);
-   if(!recipient)throw Error('Dodaj aktywny kontakt do podglądu');
-   const result=await api('campaign/preview',{...builderData(),preview_contact_id:contactId,preview_step:position});
-   await sendManualSendSimulation(scenario,recipient,result.body,result.manual_variables);
-   toast('Rozszerzenie uruchomiło symulację.');
-  }
+  if(action==='phone-script')openBuilderPhoneScript(b.closest('.step'));
   if(action==='website-shortcut')await assistantPitch('website');
   if(action==='materials-shortcut')await assistantPitch('stories');
-  if(action==='preview-shortcut'){showBuilderStage(2);$('#preview-contact').focus()}
   if(action==='add-step'){insertSequenceStep($('#steps').children.length,b.dataset.stepType||'email')}
   if(action==='remove-step'){const steps=[...document.querySelectorAll('#steps .step')];if(steps.length===1)throw Error('Sekwencja musi mieć co najmniej jeden krok');const index=steps.indexOf(b.closest('.step'));for(const condition of builderConditions)if(condition.before_step>index)condition.before_step--;sequenceInsertAt=null;b.closest('.step').remove();decorateBuilderSteps();renderBuilderMaterials();persistBuilder()}
   if(action==='discover'){const website=$('#company-url').value;if(!website)throw Error('Podaj stronę firmy');$('#research-status').textContent='Odczytuję stronę i podstrony…';const result=await api('library/discover',{website});$('#company-url').value=result.website;$('#build-offer').value=result.offer;$('#campaign-form').refreshOfferSources();await refresh();renderBuilderMaterials();$('#research-status').textContent=`Odczytano ${result.added} stron. Nieudane odczyty: ${result.errors.length}. Sprawdź ofertę i materiały przed wysyłką.`;persistBuilder()}
   if(action==='improve-step')await assistantStep('improve');
   if(action==='first-touch')await assistantStep('first_touch');
-  if(action==='preview'){const d=builderData();d.preview_contact_id=$('#preview-contact').value;d.preview_step=Number($('#preview-step').value);if(!d.preview_contact_id)throw Error('Dodaj aktywny kontakt do podglądu');const r=await api('campaign/preview',d);$('#builder-preview-content').innerHTML=`<div class="mail-preview"><div><span>Temat</span><strong>${esc(r.subject)}</strong></div><p>${esc(r.body)}</p></div>${r.material?`<div class="preview-material"><span class="section-label">WYBRANY MATERIAŁ</span><strong>${esc(r.material.title)}</strong><small>${esc(r.material.url)}</small></div>`:'<p class="hint">Bez dodatkowego materiału dla tego kontaktu.</p>'}`}
  });
  const lib=b.dataset.library;if(lib)run(b,async()=>{
   if(lib==='toggle'){await api('library/status',{id:Number(b.dataset.id),enabled:b.dataset.enabled==='1'});await refresh()}

@@ -13,13 +13,17 @@ function advanceDeliverySimulation(run,now=Date.now()){
  for(const [index,contactId] of contacts.entries()){
   const messages=run.messages.filter(m=>m.contact_id===contactId).sort((a,b)=>a.position-b.position);
   const first=messages.find(m=>m.original_status==='queued'||m.original_status==='sending');
+  const contact=state?.contacts?.find(contact=>contact.id===contactId)||run.contacts?.[contactId]||{email:first.email};
+  if(first.campaign_recipient_status||(contact.status&&contact.status!=='active')){
+   for(const message of messages)if(message.status==='sending'){message.status='queued';changed=true}
+   continue;
+  }
   const replyAt=index*1500+6500,replyId=`sim-reply-${run.campaign_id}-${contactId}`;
   const replied=index%2===0&&elapsed>=replyAt;
   let skipped=false;
   for(const message of messages){
    if(!['queued','sending'].includes(message.original_status))continue;
    const start=index*1500+(message.position-first.position)*10000;
-   const contact=state?.contacts?.find(contact=>contact.id===contactId)||run.contacts?.[contactId]||{email:message.email};
    if(message.delivery_skipped||skipped||(message.status!=='sent'&&elapsed>=start&&!simulationConditionsMatch(run.conditions,contact,message.position))){
     skipped=true;message.delivery_skipped=true;if(message.status!=='cancelled'){message.status='cancelled';message.error='Pominięto odbiorcę: niespełniony warunek sekwencji.';changed=true}continue;
    }
@@ -82,7 +86,7 @@ async function simulateCampaignStatus(item){
   if(!messages.length)throw Error(translateUiText('Najpierw przygotuj i sprawdź wiadomości'));
   run=runs[item.id]={campaign_id:item.id,status:'paused',elapsed:0,at:Date.now(),created:Date.now(),language:state.campaigns.find(c=>c.id===item.id)?.language||'pl',messages:messages.sort((a,b)=>a.contact_id-b.contact_id||a.position-b.position).map(message=>({...message,original_status:message.status})),replies:[]};
   run.conditions=state.campaigns.find(c=>c.id===item.id)?.conditions||[];
-  run.contacts=Object.fromEntries(state.contacts.map(contact=>[contact.id,{email:contact.email,company:contact.company,role:contact.role}]));
+  run.contacts=Object.fromEntries(state.contacts.map(contact=>[contact.id,{email:contact.email,company:contact.company,role:contact.role,status:contact.status}]));
  }
  if(run.status==='active'){advanceDeliverySimulation(run);run.elapsed+=Date.now()-run.at}
  run.status=item.status;run.at=Date.now();advanceDeliverySimulation(run);saveSimulationResults();

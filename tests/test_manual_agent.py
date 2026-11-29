@@ -53,3 +53,16 @@ class ManualAgentProgressTests(unittest.TestCase):
         legacy, legacy_generate = self.decide(item={})
         self.assertNotIn('progress', legacy)
         self.assertEqual(legacy_generate.call_args.args[2], manual_agent.FIELDS)
+
+    def test_visible_menu_requires_a_decision_from_current_controls(self):
+        page = {'loading': False, 'menuOpen': True,
+                'controls': [{'id':'1','kind':'button','label':'Contact details'}]}
+        wait = {'action':'wait','target':'','value':'','note':'Czekam'}
+        click = {'action':'click','target':'1','value':'','note':'Otwieram dane kontaktowe.'}
+        with patch('manual_agent.ai_service.generate_json', side_effect=[wait, click]) as generate:
+            result = manual_agent.next_action({**self.task,'page':page})
+        self.assertEqual(result, {'action':'click','target':'1','note':click['note']})
+        context = generate.call_args.args[1]
+        self.assertFalse(context['can_wait'])
+        self.assertTrue(context['page']['menu_open'])
+        self.assertFalse(context['page']['loading'])

@@ -67,6 +67,25 @@ def research_source(value):
     return ''
 
 
+def suggested_contact_domains(pages, original_domain):
+    suggestions = {}
+    for page in pages:
+        source = research_source(page.get('source'))
+        if not source:
+            continue
+        for link in page.get('organizationLinks', []):
+            link = research_source(link)
+            if not link:
+                continue
+            try:
+                domain = clean_domain(urlparse(link).hostname)
+            except ValueError:
+                continue
+            if domain != original_domain:
+                suggestions.setdefault(domain, {'domain':domain,'source':source,'url':link})
+    return list(suggestions.values())[:5]
+
+
 class DiscoverContacts:
     def __init__(self,db,add_contact,browser_reader=None):
         self.db,self.add_contact,self.browser_reader=db,add_contact,browser_reader
@@ -128,7 +147,7 @@ class DiscoverContacts:
         return result
 
     def read_contact_sources(self, firm, domain, params, limit, titles, key, urls, home):
-        trace = []
+        trace, suggestions = [], []
         if urls:
             pages = {}
             errors = 0
@@ -146,7 +165,9 @@ class DiscoverContacts:
                         errors += 1
                         trace.append({'provider':'Chrome headless','status':'error','error':str(error),'urls':[url]})
                     self.update_status(key,completed=completed,errors=errors)
-            people = self.browser_contacts((page for url in urls for page in pages.get(url, [])),domain,firm['company'],limit)
+            sources = [page for url in urls for page in pages.get(url, [])]
+            suggestions = suggested_contact_domains(sources, domain)
+            people = self.browser_contacts(sources,domain,firm['company'],limit)
             if people:
                 return {'domain':domain,'emails':people,'enrichment':trace}
         else:
@@ -156,11 +177,20 @@ class DiscoverContacts:
         else:
             try:
                 self.update_status(key,stage='hunter')
-                found = waterfall(Hunter(),domain,limit,titles,hunter_params=params)
-                return {**found,'enrichment':[*trace,*found.get('enrichment',[])]}
+                hunter = Hunter()
+                found = waterfall(hunter,domain,limit,titles,hunter_params=params)
+                trace.extend(found.get('enrichment',[]))
+                if titles and not found.get('emails') and any(step['provider']=='Hunter' and step['status']=='ok'
+                                                               for step in found.get('enrichment',[])):
+                    retry_params = {key:value for key,value in params.items() if key!='job_titles'}
+                    retry = waterfall(hunter,domain,limit,hunter_params=retry_params,allow_apollo=False)
+                    trace.extend({**step,'detail':'Ponowiono wyszukiwanie bez filtra stanowisk.'}
+                                 for step in retry.get('enrichment',[]))
+                    found = retry
+                return {**found,'enrichment':trace,'suggested_domains':suggestions}
             except ValueError as error:
                 trace.append({'provider':'Hunter','status':'error','error':str(error)})
-        return {'domain':domain,'emails':[],'enrichment':trace}
+        return {'domain':domain,'emails':[],'enrichment':trace,'suggested_domains':suggestions}
 
     def discover_sources(self, c, project, company):
         rows = c.execute("""SELECT domain,url,website,sources FROM discovered_opportunities WHERE project_id=? AND company=? COLLATE NOCASE
@@ -288,10 +318,11 @@ class DiscoverContacts:
             if not c.execute('SELECT 1 FROM seller_projects WHERE id=? AND deleted=0',(project['id'],)).fetchone():raise ValueError('Projekt został usunięty.')
             search_id=c.execute('INSERT INTO discover_contact_searches(project_id,company,domain,organization,contacts,context,created) VALUES(?,?,?,?,?,?,?)',
                 (project['id'],firm['company'],found_domain,organization,json.dumps(contacts,ensure_ascii=False),firm['quote'][:2000],time.time())).lastrowid
-        return {'id':search_id,'company':firm['company'],'domain':found_domain,'organization':organization,'contacts':contacts,'enrichment':data.get('enrichment',[]),'simulated':False}
+        return {'id':search_id,'company':firm['company'],'domain':found_domain,'organization':organization,'contacts':contacts,'enrichment':data.get('enrichment',[]),'suggested_domains':data.get('suggested_domains',[]),'simulated':False}
 
     def search_lead(self, item):
         domain = clean_domain(item.get('domain'))
+        contact_domain = clean_domain(item['contact_domain']) if 'contact_domain' in item else domain
         if type(item.get('search_id')) is not int:
             raise ValueError('Wybierz wyszukiwanie i firmę w Dashboardzie.')
         with self.db() as c:
@@ -312,9 +343,10 @@ class DiscoverContacts:
             raise ValueError('Nie znaleziono firmy w tym wyszukiwaniu i projekcie.')
         company_profile = json.loads(profile['profile']) if profile else {}
         titles = lead_sources.contact_roles(company_profile,[signal['kind'] for signal in signals])
-        request = {'project_id':project,'company':row['name'][:200],'domain':row['domain'],'limit':5,'titles':titles,
+        company = row['name'][:200] if contact_domain==domain else contact_domain
+        request = {'project_id':project,'company':company,'domain':contact_domain,'limit':5,'titles':titles,
                    'provider':item.get('provider')}
-        firm = {'company':row['name'],'quote':'Firma z wyników Dashboardu · '+row['domain']}
+        firm = {'company':company,'quote':'Firma z wyników Dashboardu · '+row['domain']}
         evidence = json.loads(row['evidence'])
         cached_pages = json.loads(research['pages']) if research else []
         identity = company_profile.get('identity') or {}

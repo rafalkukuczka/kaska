@@ -22,6 +22,18 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await page.locator('#contact-form .primary').click();await page.locator('#modal').waitFor({state:'hidden'});
   await page.waitForFunction(()=>state.contacts.length===1);
   assert.equal(await page.evaluate(()=>state.contacts[0].target_group),'Manufacturers');
+  const anna=page.locator('#contacts-body tr').filter({hasText:'Anna Group'});
+  const status=anna.getByRole('combobox',{name:'Status kontaktu'});
+  const waitForStatus=label=>status.locator('option:checked').filter({hasText:label}).waitFor({state:'attached'});
+  await status.selectOption({label:'Wstrzymaj'});
+  await waitForStatus('Wstrzymana');
+  await status.selectOption({label:'Blokuj'});
+  await waitForStatus('Zablokowany');
+  await status.selectOption({label:'Odblokuj'});
+  await waitForStatus('Wstrzymana');
+  await status.selectOption({label:'Anuluj wstrzymanie'});
+  await waitForStatus('Aktywna');
+  assert.equal(await anna.getByRole('button',{name:/Wstrzymaj|Blokuj/}).count(),0);
   await page.locator('[data-action=new-contact]').click();
   assert.ok((await page.evaluate(()=>state.contact_tags)).includes('Manufacturers'));
   await selectContactTags(page,'manufacturers');

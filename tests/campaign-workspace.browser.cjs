@@ -91,6 +91,9 @@ c.execute("UPDATE campaigns SET status='paused' WHERE id=?",(cid,));c.commit()
   assert.equal(await color(sent.first()),'rgb(237, 249, 242)');
   assert.notEqual(await color(unsent),'rgb(237, 249, 242)');
   const sentTile=sent.first();
+  const stepLabels=sentTile.locator('.campaign-message-step-name');
+  assert.deepEqual(await stepLabels.allTextContents(),['E-mail — First {{name}}','E-mail — Follow-up {{name}}']);
+  assert.match(await stepLabels.first().getAttribute('title'),/^Hello Person/);
   const sentTileActions=sentTile.getByRole('button',{name:'Podgląd / edycja',exact:true});
   assert.equal(await sentTileActions.count(),2);
   await sentTileActions.first().click();
@@ -108,6 +111,35 @@ c.execute("UPDATE campaigns SET status='paused' WHERE id=?",(cid,));c.commit()
   await edit.click();
   assert.equal(await subject.inputValue(),'Follow-up edited from tile');
   await page.locator('#modal>.close').click();
+  const sentName=await page.evaluate(()=>campaignWorkspace(selectedCampaign).data.recipients.find(person=>
+   person.status==='active'&&person.messages.some(message=>message.status==='sent')).name);
+  const setContactStatus=status=>page.evaluate(async({name,status})=>{
+   await api('contact/status',{id:state.contacts.find(contact=>contact.name===name).id,status});
+   await loadCampaignWorkspace(selectedCampaign);
+  },{name:sentName,status});
+  await setContactStatus('paused');
+  const pausedTile=messages.locator('.campaign-message-contact[data-contact-paused]').filter({hasText:sentName});
+  await pausedTile.getByText('Wstrzymany',{exact:true}).waitFor();
+  await pausedTile.getByText('Wysłano',{exact:true}).waitFor();
+  assert.equal(await color(pausedTile),'rgb(255, 245, 223)');
+  await setContactStatus('active');
+  await pausedTile.waitFor({state:'detached'});
+  const statusTile=sent.filter({hasText:sentName});
+  const updateCampaignStatus=async status=>{
+   await statusTile.getByRole('button',{name:'Status w kampanii',exact:true}).click();
+   await page.locator('#campaign-recipient-status-choice').selectOption(status);
+   await page.locator('#campaign-recipient-status-form button[type=submit]').click();
+   await page.locator('#modal').waitFor({state:'hidden'});
+   await page.waitForFunction(({name,status})=>campaignWorkspace(selectedCampaign).data.recipients
+    .find(person=>person.name===name)?.campaign_status===status,{name:sentName,status:status==='inherit'?null:status});
+  };
+  await updateCampaignStatus('paused');
+  await statusTile.getByText('Wstrzymany',{exact:true}).waitFor();
+  await updateCampaignStatus('blocked');
+  await statusTile.getByText('Zablokowany',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(name=>state.contacts.find(person=>person.name===name).status,sentName),'active');
+  await updateCampaignStatus('inherit');
+  assert.equal(await statusTile.getAttribute('data-contact-blocked'),null);
   await page.locator('[data-campaign-tab=recipients]').click();
   assert.equal(await page.locator('.campaign-person').count(),9);
   await page.screenshot({path:'test-results/campaign-workspace-recipients-desktop.png',fullPage:true});
@@ -154,23 +186,32 @@ c.execute("UPDATE campaigns SET status='paused' WHERE id=?",(cid,));c.commit()
    await refresh();
    const savedMessage=state.messages.find(message=>message.campaign_id===id);
    window.resumeQueueCalls=[];
+   window.manualFixtureStatus='paused';
    window.addEventListener('message',event=>{
     const request=event.data;
     if(request?.type!=='KATIE_MANUAL_QUEUE_REQUEST')return;
     window.resumeQueueCalls.push(request.command);
+    if(['start','resume-paused'].includes(request.command))window.manualFixtureStatus='running';
     window.postMessage({type:'KATIE_MANUAL_QUEUE_RESPONSE',id:request.id,response:{ok:true,count:1,runs:[{
-     id:savedMessage.id,contactName:'Manual test',status:request.command==='status'?'paused':'running',
+     id:savedMessage.id,contactName:'Manual test',status:window.manualFixtureStatus,
      detail:'Fixture',mode:'agent',dryRun:true
     }]}},location.origin);
    });
    selectedCampaign=id;view='campaigns';render();
    return id;
   });
+  const manualQueue=page.locator('#campaign-manual-queue');
+  await page.locator('[data-campaign-tab=manual-queue]').click();
+  await manualQueue.getByText('Queue is idle',{exact:true}).waitFor();
+  assert.equal(await manualQueue.locator('[data-manual-queue-runs] article').count(),0);
+  assert.equal(await manualQueue.locator('[data-manual-queue-recovery] article').isVisible(),false);
+  assert.equal(await manualQueue.locator('.manual-queue-layout').isVisible(),false);
   await page.route('**/api/campaign/prepare',()=>assert.fail('Resuming the manual queue should reuse the prepared messages'));
   await page.locator('[data-manual-start-mode=resume-paused]').click();
   await page.locator('[data-manual-login-confirmed]').check();
   await page.locator('[data-manual-queue-confirm-start]').click();
   await page.waitForFunction(id=>state.campaigns.find(campaign=>campaign.id===id)?.status==='active'&&window.resumeQueueCalls.includes('resume-paused'),manualId);
+  await manualQueue.locator('[data-manual-queue-runs] article').waitFor();
   assert.deepEqual(await page.evaluate(id=>state.messages.filter(message=>message.campaign_id===id).map(message=>message.body),manualId),['Saved message']);
   await page.locator('[data-action=edit-campaign]').click();
   await page.locator('[data-builder-step="3"]').click();
@@ -179,6 +220,10 @@ c.execute("UPDATE campaigns SET status='paused' WHERE id=?",(cid,));c.commit()
   await page.locator('[data-manual-queue-confirm-start]').click();
   await page.waitForFunction(id=>view==='campaigns'&&selectedCampaign===id&&campaignWorkspace(id).tab==='manual-queue'&&window.resumeQueueCalls.includes('start'),manualId);
   assert.deepEqual(await page.evaluate(id=>state.messages.filter(message=>message.campaign_id===id).map(message=>message.body),manualId),['Saved message']);
+  await page.evaluate(()=>{window.manualFixtureStatus='done';void refreshManualQueue()});
+  await manualQueue.getByText('Queue is idle',{exact:true}).waitFor();
+  assert.equal(await manualQueue.locator('[data-manual-queue-runs] article').count(),0);
+  assert.match(await manualQueue.locator('[data-manual-queue-progress]').innerText(),/1\/1/);
   await page.unroute('**/api/campaign/prepare');
   const classicId=await page.evaluate(async()=>{
    for(const name of ['Other LinkedIn campaign','LinkedIn Classic test']){

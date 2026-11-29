@@ -21,9 +21,10 @@ function manualScenarioDomain(value){
  return domain;
 }
 
-function hasManualScenarioInEditor(){
- return manualScenarioEditing>=0||Boolean($('#manual-actions')?.value.trim())||
-  ($('#manual-mode')?.value==='agent'&&Boolean($('#manual-instructions')?.value.trim()));
+function hasManualScenarioInEditor(step){
+ return Boolean(step.querySelector('#manual-scenario-form:not([hidden])'))&&
+  (manualScenarioEditing>=0||Boolean($('#manual-actions').value.trim())||
+   ($('#manual-mode').value==='agent'&&Boolean($('#manual-instructions').value.trim())));
 }
 
 function manualScenarioFieldValues(){
@@ -32,7 +33,7 @@ function manualScenarioFieldValues(){
 
 function hasUnappliedManualScenario(){
  const editor=$('#manual-scenario-form');
- return editor&&!editor.hidden&&!editor.closest('.manual-interaction-editor').hidden&&
+ return editor&&!editor.hidden&&editor.closest('#steps .step')&&
   editor.dataset.initialValues!==JSON.stringify(manualScenarioFieldValues());
 }
 
@@ -111,17 +112,12 @@ function sendManualSendSimulation(scenario,contact,body,variables){
 function mountManualInteractionBuilder(){
  const form=$('#campaign-form');if(!form||form.dataset.manualMounted)return;
  form.dataset.manualMounted='true';
- const channel=$('#build-channel');
  const variableNames=state.manual_interaction_variables||['contact_name','email','company','role','message','username','password'];
  const knownVariables=new Set(variableNames);
- const option=document.createElement('option');option.value='manual';option.textContent='Manual interaction · rozszerzenie Katie Outreach';channel.append(option);
- const previewButton=document.createElement('button');
- previewButton.type='button';previewButton.className='secondary';previewButton.dataset.builder='manual-simulation';
- previewButton.textContent=manualSendSimulationLabel;
- document.querySelector('.builder-preview [data-builder="preview"]').after(previewButton);
- const stage=form.querySelector('[data-stage="3"]');
  const section=document.createElement('section');
+ section.id='manual-scenarios-panel';
  section.className='manual-interaction-editor';
+ section.hidden=true;
  section.innerHTML=`
   <h2>Scenariusze na stronach</h2>
   <input type="hidden" name="manual_scenarios" value="[]">
@@ -177,7 +173,7 @@ function mountManualInteractionBuilder(){
    </div>
    <p class="hint">Po zastosowaniu scenariusza zapisz kampanię.</p>
   </section>`;
- stage.append(section);
+ form.append(section);
  const list=section.querySelector('.manual-scenario-list');
  const editor=$('#manual-scenario-form');
  const add=section.querySelector('[data-manual-action="add"]');
@@ -204,15 +200,36 @@ function mountManualInteractionBuilder(){
   renderManualJavaScript();
  };
  const syncChannel=()=>{
-  const steps=[...form.querySelectorAll('#steps .step')];
-  section.hidden=channel.value!=='manual'&&!steps.some(step=>builderStepChannel(step)==='manual');
-  const step=steps[Number($('#preview-step').value)];
-  previewButton.hidden=!step||builderStepChannel(step)!=='manual';
+  const owner=section.closest('#steps .step');
+  if(!owner||!form.contains(owner)||builderStepChannel(owner)!=='manual'){
+   section.hidden=true;
+   if(section.parentElement!==form)form.append(section);
+  }
+  for(const step of form.querySelectorAll('#steps .step')){
+   let toggle=step.querySelector('[data-manual-scenarios]');
+   if(builderStepChannel(step)!=='manual'){
+    toggle?.remove();
+    continue;
+   }
+   if(toggle)continue;
+   toggle=document.createElement('button');
+   toggle.type='button';
+   toggle.className='secondary step-preview-button';
+   toggle.dataset.manualScenarios='';
+   toggle.textContent=translateUiText('Scenariusze na stronach');
+   toggle.setAttribute('aria-controls',section.id);
+   toggle.setAttribute('aria-expanded','false');
+   step.querySelector('[data-builder=step-preview]').after(toggle);
+   toggle.onclick=()=>{
+    const open=section.hidden||section.parentElement!==step;
+    section.parentElement?.querySelector('[data-manual-scenarios][aria-expanded="true"]')?.setAttribute('aria-expanded','false');
+    if(open&&section.parentElement!==step)step.append(section);
+    section.hidden=!open;
+    toggle.setAttribute('aria-expanded',String(open));
+   };
+  }
  };
  form.syncManualChannel=syncChannel;
- $('#preview-step').addEventListener('change',syncChannel);
- channel.addEventListener('input',syncChannel);
- channel.addEventListener('change',syncChannel);
  generate.onclick=async ()=>{
   const revision=editorRevision;
   const values=JSON.stringify(manualScenarioFieldValues());
@@ -220,7 +237,7 @@ function mountManualInteractionBuilder(){
    const domain=manualScenarioDomain($('#manual-domain').value),instructions=$('#manual-instructions').value.trim();
    if(!instructions)throw Error('Opisz kroki scenariusza.');
    generate.disabled=true;generate.textContent='AI przygotowuje kroki…';
-   const result=await api('ai/manual-interaction',{domain,instructions,message_example:$('#steps .step [name=body]')?.value||''});
+   const result=await api('ai/manual-interaction',{domain,instructions,message_example:section.closest('.step')?.querySelector('[name=body]').value||''});
    if(!editor.isConnected||revision!==editorRevision||values!==JSON.stringify(manualScenarioFieldValues()))return;
    showActions(domain,JSON.parse(result.actions));toast('Kroki i podgląd JavaScript gotowe do sprawdzenia.');
   }

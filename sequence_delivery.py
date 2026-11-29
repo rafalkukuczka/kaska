@@ -8,6 +8,9 @@ import sequence_conditions
 CHANNELS = ('email', 'linkedin', 'phone', 'manual')
 REMOVED_PREDECESSOR_REASON = 'Usunięto wcześniejszą wiadomość z sekwencji.'
 EFFECTIVE_CHANNEL = "COALESCE(s.channel, COALESCE(p.channel, 'email'))"
+LOCALLY_STOPPED = """EXISTS (SELECT 1 FROM campaign_recipient_statuses r
+    WHERE r.campaign_id=m.campaign_id AND r.contact_id=m.contact_id)"""
+CONTACT_ACTIVE = f"(t.status='active' AND t.simulated=0 AND NOT {LOCALLY_STOPPED})"
 STEP_JOIN = 'LEFT JOIN steps s ON s.campaign_id=m.campaign_id AND s.position=m.position'
 EMAIL_HISTORY = "(m.message_id IS NOT NULL OR " + EFFECTIVE_CHANNEL + "='email')"
 PREDECESSORS_DONE = """NOT EXISTS (
@@ -22,6 +25,11 @@ FOLLOWUP_READY = """(m.position=0 OR EXISTS (
 
 
 def init_schema(connection):
+    connection.execute("""CREATE TABLE IF NOT EXISTS campaign_recipient_statuses(
+        campaign_id INTEGER NOT NULL REFERENCES campaigns(id),
+        contact_id INTEGER NOT NULL REFERENCES contacts(id),
+        status TEXT NOT NULL CHECK(status IN ('paused','blocked')),
+        PRIMARY KEY(campaign_id,contact_id))""")
     columns = {row[1] for row in connection.execute('PRAGMA table_info(steps)')}
     schema = connection.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='steps'").fetchone()[0]
     if 'channel' in columns and "'manual'" in schema:
@@ -58,7 +66,7 @@ def advance_unavailable(db, lock, dial_number):
             FROM messages m JOIN campaigns p ON p.id=m.campaign_id JOIN contacts t ON t.id=m.contact_id
             {STEP_JOIN}
             WHERE p.channel='mixed' AND p.status='active' AND m.status='queued' AND m.deleted=0
-            AND t.status='active' AND t.simulated=0 AND m.due<=?
+            AND {CONTACT_ACTIVE} AND m.due<=?
             AND {PREDECESSORS_DONE} AND {FOLLOWUP_READY}""", (now, now)).fetchall()
         for row in rows:
             if not sequence_conditions.matches(row['conditions'],row,row['position']):

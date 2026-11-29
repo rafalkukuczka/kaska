@@ -70,6 +70,14 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   assert.equal(await page.locator('[data-flow-step][data-channel=phone]').count(),1);
   assert.equal(await page.locator('.sequence-wait').count(),index+1);
   assert.deepEqual(await page.evaluate(()=>builderData().steps.slice(-2).map(step=>step.channel)),['linkedin','phone']);
+  await page.locator('[data-flow-step][data-channel=phone]').click();
+  await page.locator('[data-builder=phone-script]').click();
+  await page.locator('[data-phone-script-outline]').click();
+  assert.match(await page.locator('#builder-phone-script').inputValue(),/Powitanie[\s\S]+Następny krok/);
+  await page.locator('#builder-phone-script').fill('Dzień dobry, ');
+  await page.locator('[data-phone-script-variable=name]').click();
+  await page.getByRole('button',{name:'Zastosuj skrypt',exact:true}).click();
+  assert.equal(await page.locator('#steps .step').last().locator('[name=body]').inputValue(),'Dzień dobry, {{name}}');
   await page.evaluate(()=>{
    document.querySelector('#build-name').value='Mixed outreach';
    document.querySelector('#build-offer').value='Services';
@@ -78,12 +86,13 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   });
   await page.locator('[data-builder=save-draft]').click();
   await page.waitForFunction(()=>state.campaigns.some(c=>c.name==='Mixed outreach'&&c.channel==='mixed'));
-  const savedChannels=await page.evaluate(async()=>{
+  const savedSteps=await page.evaluate(async()=>{
    const campaign=state.campaigns.find(row=>row.name==='Mixed outreach');
    const saved=await api('campaign/edit-data',{id:campaign.id});
-   return saved.steps.slice(-2).map(step=>step.channel);
+   return saved.steps.slice(-2);
   });
-  assert.deepEqual(savedChannels,['linkedin','phone']);
+  assert.deepEqual(savedSteps.map(step=>step.channel),['linkedin','phone']);
+  assert.equal(savedSteps[1].body,'Dzień dobry, {{name}}');
   const manualId=await page.evaluate(async()=>{
    const {id}=await api('campaigns',{
     name:'Browser campaign',offer:'Services',channel:'manual',

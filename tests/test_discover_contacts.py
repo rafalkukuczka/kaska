@@ -172,6 +172,34 @@ class DiscoverContactTests(unittest.TestCase):
             hunter.return_value.request.assert_called_once()
             self.assertEqual([step['provider'] for step in result['enrichment']],['Chrome headless']*4+['Hunter'])
 
+    def test_auto_retries_without_titles_and_offers_domains_linked_in_evidence(self):
+        search = app.lead_finder.create({'query':'Acme'})['search']['id']
+        item = {'search_id':search,'project_id':1,'domain':'example.com','provider':'auto'}
+        def read_pages(url, *, follow_links):
+            return {'pages':[{'source':url,'contacts':[{'email':'editor@publisher.example'}],
+                              'organizationLinks':['https://related.example/careers','https://www.example.com/jobs']}]}
+        def hunter_search(_endpoint, params):
+            domain = params['domain']
+            emails = [] if 'job_titles' in params or domain=='related.example' else [{
+                'value':'erika@example.com','first_name':'Erika','last_name':'Muster','type':'personal',
+                'provenance':'found','sources':[{'uri':'https://example.com/team'}]}]
+            return {'data':{'domain':domain,'emails':emails}}
+        with (patch.object(app.discover_contact_finder,'browser_reader',side_effect=read_pages) as browser,
+              patch.dict(app.os.environ,{'HUNTER_API_KEY':'fixture-hunter','APOLLO_API_KEY':''}),
+              patch('discover_contacts.Hunter') as hunter,
+              patch('discover_contacts.lead_sources.contact_roles',return_value='CTO')):
+            hunter.return_value.request.side_effect = hunter_search
+            result = app.discover_contact_finder.search_lead(item)
+            self.assertEqual([person['email'] for person in result['contacts']],['erika@example.com'])
+            calls = [call.args[1] for call in hunter.return_value.request.call_args_list]
+            self.assertEqual(calls[0]['job_titles'],'CTO')
+            self.assertEqual(calls[1],{key:value for key,value in calls[0].items() if key!='job_titles'})
+            self.assertEqual([candidate['domain'] for candidate in result['suggested_domains']],['related.example'])
+            alternative = app.discover_contact_finder.search_lead({**item,'contact_domain':'related.example'})
+            self.assertEqual((alternative['company'],alternative['domain'],alternative['contacts']),('related.example','related.example',[]))
+            browser.assert_any_call('https://related.example/',follow_links=True)
+            self.assertEqual(hunter.return_value.request.call_args.args[1]['domain'],'related.example')
+
     def test_individual_contact_tags_and_atomic_validation(self):
         data=self.seed();data['emails'][1]['value']='second@acme.example'
         result,_=self.search(data)

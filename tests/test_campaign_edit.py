@@ -1,6 +1,7 @@
 import json
 import time
 import unittest
+from unittest.mock import patch
 
 import app
 import campaign_edit
@@ -17,6 +18,54 @@ class CampaignEditTests(unittest.TestCase):
         return {**campaign,'steps':result['steps'],'contact_ids':json.loads(campaign['contact_ids']),'audience_tags':json.loads(campaign['audience_tags']),'material_ids':json.loads(campaign['material_ids']),'conditions':json.loads(campaign['conditions'])}
 
     def save(self,item):return campaign_edit.save(app.db,app.library,app.MAIL_LOCK,app.ai_copy,item)
+
+    def test_email_length_applies_during_preparation(self):
+        self.assertEqual(self.item()['email_length'], 'short')
+        with patch('app.ai_service.ready', return_value=True), patch(
+            'app.ai_service.generate_json', return_value={'subject': 'Subject', 'body': 'Email'}
+        ) as generate:
+            app.prepare(1)
+            self.assertTrue(all('60 to 100 words' in call.args[0] for call in generate.call_args_list))
+            generate.reset_mock()
+            self.save({**self.item(), 'email_length': 'long'})
+            app.prepare(1)
+            self.assertTrue(all('160 to 240 words' in call.args[0] for call in generate.call_args_list))
+        self.assertEqual(campaign_edit.clone(app.db, {'id': 1})['campaign']['email_length'], 'long')
+        with self.assertRaisesRegex(ValueError, 'długość'):
+            self.save({**self.item(), 'email_length': 'other'})
+
+    def test_concise_email_retries_extra_sentences_then_appends_note(self):
+        note = 'Your own closing note.'
+        self.save({**self.item(), 'email_length': 'concise', 'message_end_note': note})
+        valid = {'subject': 'Subject', 'sentence_1': 'We build software in .NET.',
+                 'sentence_2': 'We can automate repetitive work.', 'sentence_3': 'Would a short call help?'}
+        invalid = {**valid, 'sentence_2': 'We can automate repetitive work. We also build tools.'}
+        with patch('app.ai_service.ready', return_value=True), patch(
+            'app.ai_service.generate_json', side_effect=[invalid, valid, valid]
+        ) as generate, patch('app.sender_identity', return_value={'name': 'Jane Doe', 'email': ''}):
+            app.prepare(1)
+        self.assertEqual(generate.call_count, 3)
+        self.assertEqual(generate.call_args.args[2], ('subject', 'sentence_1', 'sentence_2', 'sentence_3'))
+        body = ' '.join(valid[f'sentence_{number}'] for number in (1, 2, 3)) + '\n\nJane Doe\n\n' + note
+        with app.db() as c:
+            self.assertEqual([row[0] for row in c.execute('SELECT body FROM messages')], [body, body])
+
+    def test_end_note_updates_queued_body_and_preserves_sent_history(self):
+        note = 'P.S. First note.\nSecond line.'
+        self.save({**self.item(), 'message_end_note': note})
+        app.prepare(1)
+        with app.db() as c:
+            self.assertTrue(all(row[0].endswith('\n\n' + note) for row in c.execute('SELECT body FROM messages')))
+            c.execute("UPDATE messages SET status='sent',sent_at=123 WHERE position=0")
+            c.execute('UPDATE messages SET body=? WHERE position=1', ('Personalized text\n\n'+note,))
+        self.save({**self.item(), 'message_end_note': 'P.S. New note.'})
+        with app.db() as c:
+            sent, queued = c.execute('SELECT body FROM messages ORDER BY position').fetchall()
+            self.assertTrue(sent[0].endswith(note))
+            self.assertEqual(queued[0], 'Personalized text\n\nP.S. New note.')
+        self.save({**self.item(), 'message_end_note': ''})
+        with app.db() as c:
+            self.assertEqual(c.execute('SELECT body FROM messages WHERE position=1').fetchone()[0], 'Personalized text')
 
     def test_restart_reuses_prepared_messages_and_preserves_previous_delivery(self):
         with app.db() as c:

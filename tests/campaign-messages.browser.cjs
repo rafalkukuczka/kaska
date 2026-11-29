@@ -1,5 +1,5 @@
 const {chromium}=require('playwright');
-const {spawn}=require('node:child_process');
+const {spawn,spawnSync}=require('node:child_process');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 (async()=>{
  fs.mkdirSync('test-results',{recursive:true});
@@ -17,13 +17,70 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    await api('campaigns',{name:'Paged campaign',offer:'Services',audience:'Decision makers',steps:[{delay_days:0,subject:'Hello {{name}}',body:'Hello {{name}}'}]});await refresh();
    await api('campaign/prepare',{id:state.campaigns[0].id});await refresh();
   });
+  const seed=spawnSync('python',['-c',`import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as c:
+ c.execute("UPDATE campaigns SET status='paused'")
+ c.execute("UPDATE messages SET status='uncertain',message_id='<retry-fixture>' WHERE id=1")`,path.join(data,'katie.sqlite3')],{encoding:'utf8'});
+  assert.equal(seed.status,0,seed.stderr);
+  await page.locator('nav [data-view=campaigns]').click();
+  await page.locator('[data-view=campaign-actions]').click();
+  const actionQueue=page.locator('#campaign-actions');
+  await actionQueue.locator('[data-action-filter=status]').selectOption('attention');
+  await actionQueue.getByRole('button',{name:'Ponów e-mail'}).click();
+  const confirmRetry=page.locator('[data-retry-confirm]');
+  assert.equal(await confirmRetry.isDisabled(),true);
+  await page.locator('[data-retry-checked]').check();
+  await confirmRetry.click();
+  await actionQueue.getByText('Brak działań dla wybranych filtrów.').waitFor();
+  assert.ok((await page.locator('#toast').innerText()).includes('E-mail ponownie w kolejce.'));
   await page.locator('nav [data-view=campaigns]').click();await page.locator('[data-action=campaign]').click();
   await page.locator('[data-campaign-tab=messages]').click();
   const root=page.locator('#campaign-messages');
   await root.locator('tbody tr').first().waitFor();
   assert.equal(await root.locator('tbody tr').count(),25);
-  assert.match(await page.locator('.campaign-delivery-summary').innerText(),/Kampania nie została uruchomiona/);
-  assert.match(await root.locator('[data-message-progress]').first().innerText(),/Kampania nie została uruchomiona/);
+  assert.match(await page.locator('.campaign-delivery-summary').innerText(),/Kampania jest wstrzymana/);
+  assert.match(await root.locator('[data-message-progress]').first().innerText(),/Kampania jest wstrzymana/);
+  const reprepare=root.locator('[data-campaign-reprepare]');
+  const campaignId=Number(await reprepare.getAttribute('data-campaign-reprepare'));
+  await page.evaluate(id=>{state.campaigns.find(campaign=>campaign.id===id).status='active'},campaignId);
+  const preparationCalls=[];
+  await page.route('**/api/campaign/status',route=>{
+   assert.deepEqual(route.request().postDataJSON(),{id:campaignId,status:'paused'});
+   preparationCalls.push('pause');
+   return route.fulfill({json:{ok:true}});
+  });
+  let finishPreparation;
+  const preparationGate=new Promise(resolve=>finishPreparation=resolve);
+  let jobs=[];
+  await page.route('**/api/background',route=>route.fulfill({json:{jobs}}));
+  await page.route('**/api/campaign/prepare',async route=>{
+   preparationCalls.push('prepare');
+   await preparationGate;
+   await route.fulfill({status:400,json:{error:'Preparation fixture stopped'}});
+  });
+  await reprepare.click();
+  await page.getByRole('button',{name:'Wstrzymaj i przygotuj ponownie'}).click();
+  await page.locator('#modal').waitFor({state:'hidden'});
+  jobs=[{id:'campaign-prepare-fixture',kind:'campaign-prepare',campaign_id:campaignId,label:'Przygotowywanie wiadomości',completed:3,total:4,cancellable:true}];
+  const progress=page.locator('[data-background-task=campaign-prepare-fixture]');
+  await progress.getByText('3 / 4 · 75%',{exact:true}).waitFor();
+  await reprepare.click();
+  assert.equal(await page.locator('#modal').isVisible(),false);
+  assert.deepEqual(preparationCalls,['pause','prepare']);
+  await page.route('**/api/background/cancel',async route=>{
+   assert.deepEqual(route.request().postDataJSON(),{id:'campaign-prepare-fixture'});
+   jobs=[];
+   await route.fulfill({json:{ok:true}});
+   finishPreparation();
+  });
+  await progress.getByRole('button',{name:'Przerwij',exact:true}).click();
+  await page.locator('#toast').getByText('Preparation fixture stopped',{exact:true}).waitFor();
+  await progress.waitFor({state:'hidden'});
+  await page.waitForFunction(id=>state.campaigns.find(campaign=>campaign.id===id)?.status==='paused',campaignId);
+  await page.unroute('**/api/campaign/status');
+  await page.unroute('**/api/campaign/prepare');
+  await page.unroute('**/api/background/cancel');
+  await page.unroute('**/api/background');
   await root.locator('[data-message-page-size]').selectOption('10');
   await page.waitForFunction(()=>document.querySelectorAll('#campaign-messages tbody tr').length===10&&!campaignMessagePage(selectedCampaign).loading);
   await root.locator('[data-message-page="4"]').click();

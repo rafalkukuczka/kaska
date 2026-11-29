@@ -72,6 +72,37 @@ class CampaignWorkspaceTests(unittest.TestCase):
         self.assertEqual(after['total'],1);self.assertEqual(len(after['recipients'][0]['messages']),2)
         self.assertEqual(after['summary']['counts'],{'queued':2})
 
+    def test_recipient_campaign_status_holds_only_local_delivery_and_keeps_drafts(self):
+        with app.db() as c:
+            app.add_contact(c,{'name':'Another recipient','email':'second@example.com'})
+            c.execute("INSERT INTO campaigns(id,name,offer,audience,created) VALUES(2,'Second','Offer','',0)")
+        recipient={'id':1,'contact_id':1}
+        campaign_edit.change_recipient_status(app.db,{**recipient,'status':'paused'})
+        before=campaign_workspace.read(app.db,1)
+        person=next(person for person in before['recipients'] if person['id']==1)
+        self.assertEqual((person['status'],person['campaign_status'],before['summary']['eligible']),('active','paused',1))
+        self.assertEqual(campaign_workspace.read(app.db,2)['summary']['eligible'],2)
+        campaign_edit.change_recipient_status(app.db,{**recipient,'status':'inherit'})
+        app.prepare(1)
+        campaign_edit.change_recipient_status(app.db,{**recipient,'status':'blocked'})
+        app.prepare(1)
+        person=next(person for person in campaign_workspace.read(app.db,1)['recipients'] if person['id']==1)
+        self.assertEqual([(message['status'],message['delivery_reason']) for message in person['messages']],
+                         [('queued','campaign_contact_blocked')]*2)
+        with app.db() as c:
+            c.execute("UPDATE campaigns SET status='active' WHERE id=1")
+            c.execute('UPDATE messages SET due=0 WHERE campaign_id=1 AND position=0')
+        with patch('app.smtplib.SMTP') as smtp:
+            app.send_one()
+            smtp.return_value.__enter__.return_value.send_message.assert_called_once()
+            self.assertEqual(smtp.return_value.__enter__.return_value.send_message.call_args.args[0]['To'],
+                             'second@example.com')
+        with app.db() as c:
+            app.change_contact_status(c,1,'blocked')
+        campaign_edit.change_recipient_status(app.db,{**recipient,'status':'inherit'})
+        person=next(person for person in campaign_workspace.read(app.db,1)['recipients'] if person['id']==1)
+        self.assertEqual((person['status'],person['campaign_status'],person['selected']),('blocked',None,False))
+
     def test_remove_and_readd_recipient_preserves_history_and_prevents_duplicates(self):
         app.prepare(1)
         first={'id':1,'contact_id':1}

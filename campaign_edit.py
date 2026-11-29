@@ -56,8 +56,13 @@ def save_steps(c, campaign_id, steps):
 
 
 def init_schema(c):
-    if 'revision' not in {row[1] for row in c.execute('PRAGMA table_info(campaigns)')}:
+    columns = {row[1] for row in c.execute('PRAGMA table_info(campaigns)')}
+    if 'revision' not in columns:
         c.execute('ALTER TABLE campaigns ADD COLUMN revision INTEGER NOT NULL DEFAULT 1')
+    if 'message_end_note' not in columns:
+        c.execute("ALTER TABLE campaigns ADD COLUMN message_end_note TEXT NOT NULL DEFAULT ''")
+    if 'email_length' not in columns:
+        c.execute("ALTER TABLE campaigns ADD COLUMN email_length TEXT NOT NULL DEFAULT 'short'")
     c.execute("""CREATE TABLE IF NOT EXISTS campaign_recipient_overrides(
         campaign_id INTEGER NOT NULL REFERENCES campaigns(id),
         contact_id INTEGER NOT NULL REFERENCES contacts(id),
@@ -65,8 +70,15 @@ def init_schema(c):
         PRIMARY KEY(campaign_id,contact_id))""")
 
 
-def recipients(c,campaign):
-    rows=c.execute("SELECT * FROM contacts WHERE status='active' AND simulated=0 AND contact_pool=?",(project_scope.contact_pool(c,campaign['project_id']),)).fetchall()
+def recipient_statuses(c,campaign_id):
+    return dict(c.execute('SELECT contact_id,status FROM campaign_recipient_statuses WHERE campaign_id=?',(campaign_id,)))
+
+
+def recipients(c,campaign,*,include_locally_stopped=False):
+    rows=c.execute("""SELECT t.* FROM contacts t LEFT JOIN campaign_recipient_statuses r
+        ON r.contact_id=t.id AND r.campaign_id=? WHERE t.simulated=0 AND t.contact_pool=? AND t.status!='deleted'
+        AND ((t.status='active' AND r.status IS NULL) OR (? AND r.status IS NOT NULL))""",
+        (campaign['id'],project_scope.contact_pool(c,campaign['project_id']),include_locally_stopped)).fetchall()
     overrides=dict(c.execute('SELECT contact_id,included FROM campaign_recipient_overrides WHERE campaign_id=?',(campaign['id'],)).fetchall())
     mode=campaign['audience_mode']
     if mode not in ('all','selected','group','tags'):return []
@@ -79,6 +91,37 @@ def recipients(c,campaign):
     }[mode]
     return [row for row in rows if (overrides[row['id']] if row['id'] in overrides else audience(row))
             and sequence_conditions.matches(campaign['conditions'],row,0)]
+
+
+def change_recipient_status(db,item):
+    campaign_id,contact_id,status=item.get('id'),item.get('contact_id'),item.get('status')
+    if type(campaign_id)!=int or type(contact_id)!=int or status not in ('inherit','paused','blocked'):
+        raise ValueError('Wybierz kampanię, kontakt i poprawny status.')
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        project_scope.require_campaign(c,campaign_id)
+        campaign=c.execute('SELECT * FROM campaigns WHERE id=?',(campaign_id,)).fetchone()
+        if item.get('project_id',campaign['project_id'])!=campaign['project_id']:
+            raise ValueError('Zmieniono projekt. Otwórz kampanię ponownie.')
+        project_scope.require_contact(c,contact_id,campaign['project_id'])
+        contact=c.execute("SELECT status FROM contacts WHERE id=? AND status!='deleted' AND simulated=0",(contact_id,)).fetchone()
+        included=c.execute('SELECT included FROM campaign_recipient_overrides WHERE campaign_id=? AND contact_id=?',
+                           (campaign_id,contact_id)).fetchone()
+        prepared=c.execute('SELECT 1 FROM messages WHERE campaign_id=? AND contact_id=? AND deleted=0 LIMIT 1',
+                           (campaign_id,contact_id)).fetchone()
+        if not contact or (included and not included[0]) or not (prepared or any(
+                row['id']==contact_id for row in recipients(c,campaign,include_locally_stopped=True))):
+            raise ValueError('Nie znaleziono tego odbiorcy w kampanii.')
+        if status=='inherit':
+            changed=c.execute('DELETE FROM campaign_recipient_statuses WHERE campaign_id=? AND contact_id=?',
+                              (campaign_id,contact_id)).rowcount
+        else:
+            changed=c.execute("""INSERT INTO campaign_recipient_statuses VALUES(?,?,?)
+                ON CONFLICT(campaign_id,contact_id) DO UPDATE SET status=excluded.status
+                WHERE status!=excluded.status""",(campaign_id,contact_id,status)).rowcount
+        if changed:
+            c.execute('UPDATE campaigns SET revision=revision+1 WHERE id=?',(campaign_id,))
+    return {'ok':True,'status':status}
 
 
 def change_recipient(db,item,include):
@@ -97,7 +140,7 @@ def change_recipient(db,item,include):
                            (campaign_id,contact_id)).fetchone()
         if not include and override and not override[0]:
             return {'ok':True}
-        selected=any(row['id']==contact_id for row in recipients(c,campaign))
+        selected=any(row['id']==contact_id for row in recipients(c,campaign,include_locally_stopped=True))
         prepared=c.execute('SELECT 1 FROM messages WHERE campaign_id=? AND contact_id=? AND deleted=0 LIMIT 1',
                            (campaign_id,contact_id)).fetchone()
         enrolled=(selected or prepared) and (not override or override[0])
@@ -179,7 +222,7 @@ def clone(db, item, *, restart=False):
     campaign_id = int(item['id'])
     fields = ('offer','audience','project_id','website','audience_mode','contact_ids','material_mode','material_ids',
               'language','cta','cta_url','pain_points','value_props','proof_points','conditions','target_group',
-              'audience_tags','tag_match','channel','manual_scenarios','offer_website','offer_sources','attachment_ref')
+              'audience_tags','tag_match','channel','manual_scenarios','offer_website','offer_sources','attachment_ref','message_end_note','email_length')
     columns = ','.join(fields)
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
@@ -233,6 +276,24 @@ def clone(db, item, *, restart=False):
         return _read(c,copy_id)
 
 
+def validate_email_length(value):
+    if value not in ('short', 'long', 'concise'):
+        raise ValueError('Wybierz długość e-maila: krótki, długi lub zwięzły.')
+    return value
+
+
+def validate_message_end_note(value):
+    if not isinstance(value, str) or len(value) > 2000:
+        raise ValueError('Uwagi na końcu wiadomości mogą mieć maksymalnie 2000 znaków.')
+    return value.strip()
+
+
+def with_message_end_note(body, note, previous=''):
+    if previous:
+        body = body.removesuffix('\n\n' + previous)
+    return body.rstrip() + '\n\n' + note if note else body
+
+
 def save(db,library,mail_lock,ai_copy,item):
     if not isinstance(item.get('name'),str) or not item['name'].strip() or not isinstance(item.get('offer'),str) or not item['offer'].strip():raise ValueError('Podaj nazwę i ofertę')
     conditions=sequence_conditions.validate(item.get('conditions',[]))
@@ -255,9 +316,12 @@ def save(db,library,mail_lock,ai_copy,item):
                 if 'mixed' in (channel, old_channel) and (validated[position]['channel'] or channel) != (old_steps[position]['channel'] or old_channel):
                     raise ValueError('Nie można zmienić kanału wykonanego kroku.')
         item={'language':current['language'],**item}
+        note = validate_message_end_note(item.get('message_end_note', current['message_end_note']))
+        email_length = validate_email_length(item.get('email_length', current['email_length']))
+        previous_note = current['message_end_note']
         extra=library.validate_campaign(c,item);group=contact_groups.campaign_group(c,item);tags,match=contact_tags.validate_campaign(c,item)
         status='paused' if current['status']!='draft' or protected is not None else 'draft'
-        c.execute('UPDATE campaigns SET name=?,offer=?,audience=?,status=?,revision=revision+1 WHERE id=?',(item['name'].strip(),item['offer'].strip(),str(item.get('audience','')),status,item['id']))
+        c.execute('UPDATE campaigns SET name=?,offer=?,audience=?,status=?,message_end_note=?,email_length=?,revision=revision+1 WHERE id=?',(item['name'].strip(),item['offer'].strip(),str(item.get('audience','')),status,note,email_length,item['id']))
         offer_documents.save_campaign_settings(c, current['project_id'], item['id'], item)
         c.execute('UPDATE campaigns SET website=?,audience_mode=?,contact_ids=?,material_mode=?,material_ids=?,language=?,cta=?,cta_url=?,pain_points=?,value_props=?,proof_points=? WHERE id=?',extra+(item['id'],))
         offer_documents.save_attachment(c, current['project_id'], item['id'], item, attachment_channel(channel, validated))
@@ -285,8 +349,15 @@ def save(db,library,mail_lock,ai_copy,item):
                 c.execute("""DELETE FROM messages WHERE campaign_id=? AND sent_at IS NULL
                              AND status NOT IN ('sent','sending','uncertain') AND deleted=0 AND COALESCE(error,'')!=?""",
                           (item['id'],sequence_delivery.REMOVED_PREDECESSOR_REASON))
+            elif note != previous_note:
+                rows = c.execute("""SELECT m.id,m.body FROM messages m LEFT JOIN steps s
+                    ON s.campaign_id=m.campaign_id AND s.position=m.position
+                    WHERE m.campaign_id=? AND m.status='queued' AND m.deleted=0
+                    AND COALESCE(s.channel,'')!='phone'""", (item['id'],)).fetchall()
+                c.executemany('UPDATE messages SET body=? WHERE id=?',
+                              ((with_message_end_note(row['body'], note, previous_note), row['id']) for row in rows))
         else:
-            contacts={row['id']:row for row in recipients(c,updated)}
+            contacts={row['id']:row for row in recipients(c,updated,include_locally_stopped=True)}
             for message in c.execute("SELECT * FROM messages WHERE campaign_id=? AND status='queued' AND deleted=0",(item['id'],)).fetchall():
                 contact=contacts.get(message['contact_id']);position=message['position']
                 if not contact or position>=len(validated):
@@ -298,6 +369,9 @@ def save(db,library,mail_lock,ai_copy,item):
                 if changed:
                     subject,body=ai_copy(contact,updated,step,use_ai=False)
                     c.execute('UPDATE messages SET subject=?,body=? WHERE id=?',(subject,body,message['id']))
+                elif note != previous_note and step['channel'] != 'phone':
+                    c.execute('UPDATE messages SET body=? WHERE id=?',
+                              (with_message_end_note(message['body'], note, previous_note), message['id']))
                 first=c.execute('SELECT due,sent_at FROM messages WHERE campaign_id=? AND contact_id=? AND position=0',(item['id'],message['contact_id'])).fetchone()
                 if step['delay_days']!=old_steps.get(position,{}).get('delay_days') and first:
                     baseline=(first['sent_at'] or first['due'])-old_steps.get(0,{}).get('delay_days',0)*86400

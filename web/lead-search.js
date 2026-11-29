@@ -389,7 +389,9 @@ function leadContactChoices(data, field) {
 }
 
 function searchLeadContactData(searchId, company, projectId) {
-  return api('lead-search/contact-search',{search_id:searchId,domain:company.domain,company:company.name,project_id:projectId,provider:'auto'});
+  const item={search_id:searchId,domain:company.domain,company:company.name,project_id:projectId,provider:'auto'};
+  if(company.contactDomain)item.contact_domain=company.contactDomain;
+  return api('lead-search/contact-search',item);
 }
 
 function saveLeadContactData(data, company, projectId, selected, tags) {
@@ -403,21 +405,28 @@ function leadContactSelection(fields, field) {
   return fields.getAll(field).map(Number);
 }
 
-async function researchLeadContacts(searchId, company, projectId) {
+async function researchLeadContacts(searchId, company, projectId, contactDomain='') {
   const name = company.querySelector('summary strong').textContent.slice(0,200);
   const domain = company.dataset.company;
   const epoch = simulationEpoch;
   modal(`<h2>Dane kontaktowe</h2><p data-no-translate>${esc(name)} · ${esc(domain)}</p>
+    ${contactDomain?`<p class="hint"><span>Sprawdzana domena</span> · <strong data-no-translate>${esc(contactDomain)}</strong></p>`:''}
     <div id="lead-contact-content"><p class="hint" role="status">${monitoringSimulation?'Przygotowuję dane symulowane…':'Czytam stronę źródłową firmy w Chrome headless…'}</p></div>
-    <div class="actions contact-intake-manual">${manualContactButton(name,domain,'Dodaj ręcznie')}</div>`);
+    <div class="actions contact-intake-manual">${manualContactButton(contactDomain||name,contactDomain||domain,'Dodaj ręcznie')}</div>`);
   const panel = $('#lead-contact-content');
   const current = () => panel.isConnected && $('#modal').open && state.seller_project.id === projectId && simulationEpoch === epoch;
   try {
-    const data = await searchLeadContactData(searchId,{domain,name},projectId);
+    const data = await searchLeadContactData(searchId,{domain,name,contactDomain},projectId);
     if (!current()) return;
     const log = renderEnrichmentTrace(data.enrichment);
     if (!data.contacts.length) {
-      panel.innerHTML = log+'<p class="hint">Brak kontaktów z udokumentowanym adresem służbowym dla tej firmy.</p>';
+      const suggestions=data.suggested_domains||[];
+      panel.innerHTML = log+'<p class="hint">Brak kontaktów z udokumentowanym adresem służbowym dla tej firmy.</p>'+(suggestions.length?
+        `<h3>Domeny wskazane w źródłach</h3><ul>${suggestions.map(({domain:target,source},index)=>`<li><button type="button" class="link" data-contact-research-domain="${index}"><span>Sprawdź domenę</span> <strong data-no-translate>${esc(target)}</strong></button> <a href="${esc(source)}" target="_blank" rel="noopener noreferrer">Otwórz źródło</a></li>`).join('')}</ul>`:'');
+      panel.querySelectorAll('[data-contact-research-domain]').forEach(button=>button.onclick=()=>{
+        if(current())void researchLeadContacts(searchId,company,projectId,suggestions[Number(button.dataset.contactResearchDomain)].domain);
+      });
+      syncLanguages();
       return;
     }
     panel.innerHTML = log+`<form id="lead-contact-save-form">

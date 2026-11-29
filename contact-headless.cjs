@@ -60,7 +60,11 @@ async function readPublicContactPage() {
       entry.phone ||= phone(links[0].innerText) || phone(links[0].getAttribute('href'));
     }
   }
-  return { source, contacts: [...found.values()].slice(0, 20), selection: {} };
+  const organizationLinks = [...new Set(Array.from(document.querySelectorAll('a[href]'))
+    .filter(link => visible(link) && /^https?:$/.test(link.protocol) && link.hostname !== location.hostname &&
+      /\b(?:website|webseite|homepage|firmenseite|unternehmenswebsite|careers?|career portal|karriere(?:portal)?|strona firmowa|strona firmy|strona kariery)\b/i.test(clean(link.innerText || link.getAttribute('aria-label'))))
+    .map(link => link.origin + link.pathname))].slice(0, 12);
+  return { source, contacts: [...found.values()].slice(0, 20), organizationLinks, selection: {} };
 }
 
 function download(url, address, method, limit, timeout, charge) {

@@ -592,8 +592,12 @@ function renderContactsView(){
  if(contactBulkScope!==scope){contactBulkSelected.clear();contactBulkScope=scope}
  const known=new Set(state.contacts.map(contact=>contact.id));for(const id of contactBulkSelected)if(!known.has(id))contactBulkSelected.delete(id);
  if(document.activeElement?.closest('#contact-bulk-panel')?.querySelector('[data-contact-tag-select]')&&document.activeElement.matches('input,select'))return;
- $('#content').innerHTML=renderTop('Kontakty','Twoja baza. Twoje relacje.',`<div class="actions"><button class="secondary" data-action="import">Import CSV</button><button class="primary" data-action="new-contact">+ Dodaj kontakt</button></div>`)+`<section class="panel"><div class="filters"><input id="search" class="search" value="${esc(contactSearch)}" placeholder="Szukaj osoby, firmy, adresu lub tagu…" aria-label="Szukaj kontaktu"><select id="contact-group-filter" aria-label="Filtr tagów"><option value="all">Wszystkie tagi</option><option value="ungrouped">Bez tagów</option>${(state.contact_tags||[]).map(tag=>`<option value="${esc('group:'+tag)}" data-no-translate>${esc(tag)}</option>`).join('')}</select></div><label class="contact-bulk-toggle"><input type="checkbox" data-contact-bulk-toggle ${contactBulkMode?'checked':''} ${contactBulkBusy?'disabled':''}><span>Operacje zbiorcze</span></label>${contactBulkMode?bulkContactTagsPanel({id:'contact-bulk-panel',count:contactBulkSelected.size,tags:contactBulkTags,tagId:'bulk-contact-tags',clearAttribute:'data-contact-bulk-clear',applyAttribute:'data-contact-bulk-apply'}):''}<div class="table-wrap"><table><thead><tr>${contactBulkMode?`<th class="contact-bulk-check"><input type="checkbox" data-contact-bulk-all aria-label="${esc(translateUiText('Zaznacz wszystkie widoczne kontakty'))}" ${contactBulkBusy?'disabled':''}></th>`:''}<th>Osoba</th><th>Firma / stanowisko</th><th>Tagi</th><th>Status</th><th>Działanie</th></tr></thead><tbody id="contacts-body"></tbody></table></div></section>`;
- $('#content .topline .actions').insertAdjacentHTML('afterbegin','<button type="button" class="secondary" data-contact-trash>Kosz</button>');
+ const actions=`<div class="actions contacts-header-actions">
+  <button type="button" class="primary" data-action="new-contact">Dodaj kontakt ręcznie</button>
+  <button type="button" class="secondary" data-action="import">Import CSV</button>
+  <button type="button" class="secondary" data-contact-trash>Kosz</button>
+ </div>`;
+ $('#content').innerHTML=renderTop('Kontakty','Twoja baza. Twoje relacje.',actions)+`<section class="panel"><div class="filters"><input id="search" class="search" value="${esc(contactSearch)}" placeholder="Szukaj osoby, firmy, adresu lub tagu…" aria-label="Szukaj kontaktu"><select id="contact-group-filter" aria-label="Filtr tagów"><option value="all">Wszystkie tagi</option><option value="ungrouped">Bez tagów</option>${(state.contact_tags||[]).map(tag=>`<option value="${esc('group:'+tag)}" data-no-translate>${esc(tag)}</option>`).join('')}</select></div><label class="contact-bulk-toggle"><input type="checkbox" data-contact-bulk-toggle ${contactBulkMode?'checked':''} ${contactBulkBusy?'disabled':''}><span>Operacje zbiorcze</span></label>${contactBulkMode?bulkContactTagsPanel({id:'contact-bulk-panel',count:contactBulkSelected.size,tags:contactBulkTags,tagId:'bulk-contact-tags',clearAttribute:'data-contact-bulk-clear',applyAttribute:'data-contact-bulk-apply'}):''}<div class="table-wrap"><table><thead><tr>${contactBulkMode?`<th class="contact-bulk-check"><input type="checkbox" data-contact-bulk-all aria-label="${esc(translateUiText('Zaznacz wszystkie widoczne kontakty'))}" ${contactBulkBusy?'disabled':''}></th>`:''}<th>Osoba</th><th>Firma / stanowisko</th><th>Tagi</th><th>Status</th><th>Działanie</th></tr></thead><tbody id="contacts-body"></tbody></table></div></section>`;
  $('[data-contact-trash]').onclick=()=>showRemovalTrash('Kosz kontaktów',state.contact_trash||[],'contacts/restore',state.seller_project.id);
  $('#contact-group-filter').value=contactGroupFilter;if($('#contact-group-filter').selectedIndex<0){contactGroupFilter='all';$('#contact-group-filter').value='all'}
  renderContacts(contactSearch);
@@ -631,6 +635,27 @@ async function applyBulkContactTags(){
  }finally{contactBulkBusy=false;if(view==='contacts')renderContactsView()}
 }
 function visibleContacts(q=contactSearch){q=q.toLowerCase();return state.contacts.filter(c=>(contactGroupFilter==='all'||(contactGroupFilter==='ungrouped'?!contactTags(c).length:contactTags(c).some(tag=>'group:'+tag===contactGroupFilter)))&&[c.name,c.email,c.research_data?.work_phone,c.research_data?.website,c.research_data?.address,c.company,c.role,contactTags(c).join(' ')].join(' ').toLowerCase().includes(q))}
+function contactStatusControl(contact){
+ if(contact.status==='unsubscribed')return badge(contact.status);
+ const pauseOption=contact.status==='paused'?'<option value="active">Anuluj wstrzymanie</option>':'<option value="paused">Wstrzymaj</option>';
+ return `<select class="contact-status-select" data-contact-status="${contact.id}" aria-label="Status kontaktu">
+  <option value="${esc(contact.status)}" selected>${esc(labels[contact.status]||contact.status)}</option>
+  ${contact.status==='blocked'?'<option value="unblock">Odblokuj</option>':`${pauseOption}<option value="blocked">Blokuj</option>`}
+ </select>`;
+}
+document.addEventListener('change',event=>{
+ const field=event.target;
+ if(!field.matches('#contacts-body [data-contact-status]'))return;
+ const id=Number(field.dataset.contactStatus),status=field.value,previous=field.options[0].value;
+ if(status===previous)return;
+ void run(field,async()=>{
+  try{
+   await api('contact/status',{id,status});
+   await refresh();
+   toast(translateUiText({blocked:'Kontakt zablokowany.',unblock:'Kontakt odblokowany.',active:'Wstrzymanie kontaktu anulowane.'}[status]||'Zatrzymano dalsze wiadomości do kontaktu'));
+  }finally{if(field.isConnected)field.value=previous}
+ });
+});
 function renderContacts(q){
  $('#contacts-body').innerHTML=visibleContacts(q).map(c=>{
   const phone=c.research_data?.work_phone||'';
@@ -641,13 +666,10 @@ function renderContacts(q){
   <td>${esc(c.company)||'—'}<small>${esc(c.role)}</small></td>
   <td><span data-no-translate>${contactTags(c).map(tag=>`<span class="badge gray">${esc(tag)}</span>`).join(' ')||esc(translateUiText('Bez tagów'))}</span><br>
    <button class="link" data-action="contact-group" data-id="${c.id}">Edytuj tagi</button></td>
-  <td>${badge(c.status)}</td>
+  <td>${contactStatusControl(c)}</td>
   <td><button class="link" data-action="contact-details" data-id="${c.id}">Szczegóły kontaktu</button>
    <button type="button" class="link danger" data-delete-contact="${c.id}">Usuń kontakt</button>
-   ${c.id>0?`<button class="link" data-action="contact-edit" data-id="${c.id}">Edytuj kontakt</button>`:''}
-   ${c.status==='blocked'? `<button class="link" data-action="contact-status" data-id="${c.id}" data-status="unblock">Odblokuj</button>` :
-    c.status==='unsubscribed'?'':`<button class="link" data-action="contact-status" data-id="${c.id}" data-status="paused">Wstrzymaj</button>
-    <button class="link" data-action="contact-status" data-id="${c.id}" data-status="blocked">Blokuj</button>`}</td></tr>`;
+   ${c.id>0?`<button class="link" data-action="contact-edit" data-id="${c.id}">Edytuj kontakt</button>`:''}</td></tr>`;
  }).join('')||'<tr><td colspan="'+(contactBulkMode?6:5)+'">'+translateUiText('Brak kontaktów. Dodaj osobę lub zaimportuj plik CSV.')+'</td></tr>';
  syncContactBulkControls();
 }

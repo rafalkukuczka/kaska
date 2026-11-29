@@ -38,12 +38,25 @@ function beginBackgroundRequest(path,data){
  renderBackgroundProgress();return id;
 }
 function endBackgroundRequest(id){if(id!==null)backgroundRequests.delete(id);renderBackgroundProgress();scheduleBackgroundPoll()}
+function updateBackgroundProgressHeight(panel){
+ const height=panel.parentElement===document.body?panel.offsetHeight+32:0;
+ document.documentElement.style.setProperty('--background-progress-height',height+'px');
+}
+function placeBackgroundProgress(panel=$('#background-progress')){
+ if(!panel)return;
+ const host=$('#modal[open] > #modal-feedback')||document.body;
+ if(panel.parentElement!==host){
+  if(host===document.body)host.append(panel);
+  else host.prepend(panel);
+  updateBackgroundProgressHeight(panel);
+ }
+}
 function backgroundProgressHost(){
- let panel=$('#background-progress');if(panel)return panel;
+ let panel=$('#background-progress');if(panel){placeBackgroundProgress(panel);return panel}
  panel=document.createElement('section');panel.id='background-progress';panel.setAttribute('role','region');panel.setAttribute('aria-label',translateUiText('Operacje w tle'));
- panel.innerHTML='<div id="background-progress-list"></div>';document.body.append(panel);
+ panel.innerHTML='<div id="background-progress-list"></div>';placeBackgroundProgress(panel);
  if(typeof ResizeObserver!=='undefined'){
-   const observer=new ResizeObserver(()=>document.documentElement.style.setProperty('--background-progress-height',panel.offsetHeight+32+'px'));
+   const observer=new ResizeObserver(()=>updateBackgroundProgressHeight(panel));
    observer.observe(panel);panel.backgroundObserver=observer;
  }
  return panel;
@@ -103,7 +116,10 @@ async function pollBackgroundProgress(){
  }finally{backgroundPolling=false}
 }
 setInterval(()=>{if(backgroundJobs.length||backgroundRequests.size||state?.discovery_opportunities?.runs.some(r=>['running','cancelling'].includes(r.status))||state?.prospecting?.runs.some(r=>['searching','verifying','drafting','cancelling'].includes(r.status)))pollBackgroundProgress().catch(()=>{})},1500);
-document.addEventListener('DOMContentLoaded',()=>pollBackgroundProgress().catch(()=>{}));
+document.addEventListener('DOMContentLoaded',()=>{
+ new MutationObserver(()=>{placeBackgroundProgress();placeToast()}).observe($('#modal'),{attributes:true,attributeFilter:['open']});
+ pollBackgroundProgress().catch(()=>{});
+});
 
 let openAIUsagePolling=false;
 function openAIUsageLabel(row){

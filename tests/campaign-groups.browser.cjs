@@ -24,14 +24,20 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   assert.equal(await page.locator('#build-mode').inputValue(),'tags');
   assert.equal(await page.locator('#builder-target-tags').isVisible(),true);
   await page.locator('#build-name').fill('Retail campaign');
+  const checkPreviewContacts=async expected=>{
+   await page.locator('[data-builder-step="2"]').click();
+   await page.locator('button[data-sequence-view=list]').click();
+   await page.locator('[data-builder=step-preview]').first().click();
+   assert.deepEqual((await page.locator('#step-preview-contact option').allTextContents()).sort(),expected);
+   await page.locator('#modal>button.close').click();
+   await page.locator('[data-builder-step="0"]').click();
+  };
   await page.locator('[name=audience_tags][value=Retail]').check();
   assert.ok((await page.locator('#builder-recipient-hint').innerText()).endsWith('1'));
-  assert.equal(await page.locator('#preview-contact option').count(),1);
-  assert.deepEqual(await page.locator('#preview-contact option').allTextContents(),['Example Company']);
+  await checkPreviewContacts(['Example Company']);
   await page.locator('[name=audience_tags][value=ERP]').check();
   assert.ok((await page.locator('#builder-recipient-hint').innerText()).endsWith('2'));
-  assert.deepEqual((await page.locator('#preview-contact option').allTextContents()).sort(),
-   ['Example Company · anna@retail.example','Example Company · bob@other.example']);
+  await checkPreviewContacts(['Example Company · anna@retail.example','Example Company · bob@other.example']);
   await page.locator('#build-tag-match').selectOption('all');
   assert.ok((await page.locator('#builder-recipient-hint').innerText()).endsWith('1'));
   await page.locator('[data-builder=save-draft]').click();
@@ -57,12 +63,13 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   assert.equal(await page.locator('#build-offer').inputValue(),'Campaign override');
   await page.locator('[data-builder-step="1"]').click();await page.locator('#build-offer').fill('Offer for retailers');
   await page.locator('[data-builder-step="3"]').click();
+  assert.equal(await page.locator('.builder-preview').count(),0);
   assert.ok((await page.locator('#builder-summary').innerText()).includes('Retail'));
-  await page.locator('#campaign-form button[type=submit]').click();
+  await page.locator('[data-builder=save-draft]').click();
   await page.waitForFunction(()=>state.campaigns.some(c=>c.name==='Retail campaign'));
   const campaign=await page.evaluate(()=>state.campaigns.find(c=>c.name==='Retail campaign'));
   assert.equal(campaign.audience_mode,'tags');assert.deepEqual(JSON.parse(campaign.audience_tags),['ERP','Retail']);assert.equal(campaign.tag_match,'all');
-  await page.locator(`[data-action=campaign][data-id="${campaign.id}"]`).click();
+  await page.locator('#builder-save-status').getByRole('link',{name:'Otwórz kampanię'}).click();
   await page.locator('#campaign-workspace-header [data-action=prepare]').click();
   await page.waitForFunction(id=>state.messages.some(message=>message.campaign_id===id),campaign.id);
   assert.equal(await page.locator('.empty [data-action=prepare]').count(),0);
@@ -73,6 +80,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   });assert.equal(bad,400);
   await page.reload();await page.waitForFunction(()=>state?.campaigns?.length);
   assert.deepEqual(await page.evaluate(()=>JSON.parse(state.campaigns.find(c=>c.name==='Retail campaign').audience_tags)),['ERP','Retail']);
+  await page.locator('nav [data-view=campaigns]').click();
   await page.locator('[data-action=new-campaign]').click();await page.locator('#new-campaign-form button.primary').click();await page.locator('#build-mode').selectOption('all');
   assert.equal(await page.locator('#builder-target-tags').isHidden(),true);assert.equal(await page.locator('[name=audience_tags]').first().isDisabled(),true);
   await page.locator('#build-mode').selectOption('tags');await page.locator('[name=audience_tags][value=Retail]').check();

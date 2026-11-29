@@ -25,10 +25,11 @@ function campaignWorkspaceData(w){
  return data;
 }
 function manualQueueActive(w){
- return Boolean(!w.manualQueueError&&w.manualRuns?.some(task=>['queued','running'].includes(task.status)));
+ return Boolean(!w.manualQueueError&&w.manualRuns?.some(manualRunIsLive));
 }
+function manualRunIsLive(task){return task.status==='queued'||task.status==='running'}
 function campaignWorkspaceStatus(c,w,summary,delivery){
- if(!monitoringSimulation&&c.channel==='manual'&&manualQueueActive(w))return 'Kolejka rozszerzenia aktywna';
+ if(!monitoringSimulation&&c.channel==='manual'&&c.status==='active'&&manualQueueActive(w))return 'Kolejka rozszerzenia aktywna';
  if(c.status==='active'){
   if(!monitoringSimulation&&c.channel==='manual'){
    if(w.manualQueueError)return 'Kolejka rozszerzenia niedostępna';
@@ -119,6 +120,8 @@ function campaignReprepareButton(id,style){
 }
 function confirmCampaignReprepare(id){
  const campaign=state.campaigns.find(c=>c.id===id);if(!campaign)return;
+ const preparing=()=>toast(translateUiText('Przygotowuję wiadomości. Przy użyciu AI może to potrwać kilka minut.'));
+ if([...backgroundRequests.values()].some(request=>request.campaign_id===id)){preparing();return}
  const projectId=state.seller_project.id,active=campaign.status==='active',manual=!monitoringSimulation&&(campaign.channel==='manual'||campaign.has_manual_steps);
  modal(`<h2>Przygotować wiadomości ponownie?</h2>
   <p data-no-translate>${esc(campaign.name)}</p>
@@ -126,7 +129,7 @@ function confirmCampaignReprepare(id){
   ${active?'<p>Kampania zostanie wstrzymana przed przygotowaniem szkiców.</p>':''}
   <p class="error" role="alert" data-campaign-reprepare-error></p>
   <div class="actions"><button type="button" class="primary" data-confirm-campaign-reprepare>${active?'Wstrzymaj i przygotuj ponownie':'Przygotuj wiadomości ponownie'}</button><button type="button" class="secondary close">Anuluj</button></div>`);
- const confirm=$('[data-confirm-campaign-reprepare]'),error=$('[data-campaign-reprepare-error]');
+ const dialog=$('#modal'),confirm=$('[data-confirm-campaign-reprepare]'),error=$('[data-campaign-reprepare-error]');
  confirm.onclick=()=>void run(confirm,async()=>{
   error.textContent='';
   try{
@@ -136,13 +139,15 @@ function confirmCampaignReprepare(id){
     else await api('campaign/status',{id,status:'paused'});
    }
    if(projectId!==state.seller_project.id)throw Error('Zmieniono projekt. Otwórz kampanię ponownie.');
-   toast(translateUiText('Przygotowuję wiadomości. Przy użyciu AI może to potrwać kilka minut.'));
+   if(confirm.isConnected)dialog.close();
+   preparing();
    await api('campaign/prepare',{id});
-   if(confirm.isConnected)$('#modal').close();
    await refresh();
    toast(translateUiText('Wiadomości gotowe do sprawdzenia'));
   }catch(failure){
-   error.textContent=translateUiText(failure.message);
+   const message=translateUiText(failure.message);
+   if(confirm.isConnected&&dialog.open)error.textContent=message;
+   else toast(message);
    if(active)await refresh();
   }
  });
@@ -151,7 +156,7 @@ function confirmCampaignReprepare(id){
 function renderCampaignWorkspaceHeader(c,w,data){
  const root=$('#campaign-workspace-header');if(!root)return;
  const summary=data?.summary;
- const active=!monitoringSimulation&&c.channel==='manual'?manualQueueActive(w):c.status==='active';
+ const active=c.status==='active'&&(monitoringSimulation||c.channel!=='manual'||manualQueueActive(w));
  root.innerHTML=`<div class="topline campaign-workspace-top"><div><p class="section-label">KAMPANIA</p><h1 data-no-translate>${esc(c.name)}</h1><p class="muted" data-no-translate>${esc(c.audience||campaignAudience(c))}</p></div><div class="actions campaign-workspace-actions">${campaignMainAction(c,w,summary)}<button type="button" class="secondary" data-open-campaign-calendar="${c.id}">Kalendarz</button><button type="button" class="secondary" data-action="edit-campaign" data-id="${c.id}">Edytuj kampanię</button><details class="campaign-more"><summary aria-label="${esc(translateUiText('Więcej działań'))}">⋯</summary><div>${summary?.messages?campaignReprepareButton(c.id,'link'):''}<button type="button" class="link danger" data-action="delete-campaign" data-id="${c.id}">Usuń kampanię</button></div></details></div></div><div class="campaign-summary" aria-label="${esc(translateUiText('Podsumowanie kampanii'))}">${[['Odbiorcy',summary?.recipients],['Kroki',summary?.steps],['Wiadomości',summary?.messages]].map(([label,count])=>`<div><strong data-campaign-summary="${label}">${count??'—'}</strong><span>${label}</span></div>`).join('')}<div class="campaign-state"><span class="campaign-state-dot ${active?'active':''}"></span><strong ${c.channel==='manual'?'data-manual-workspace-status':''}>${campaignWorkspaceStatus(c,w,summary,data?.delivery)}</strong>${monitoringSimulation?'<small>Symulacja</small>':''}</div></div>${c.channel==='mixed'&&!monitoringSimulation&&c.status==='active'&&data?.steps.some(step=>step.channel==='linkedin')?`<div class="actions"><button type="button" class="secondary" data-mixed-linkedin="${c.id}">Otwórz kolejkę LinkedIn</button></div>`:''}${renderCampaignDelivery(data)}${summary&&!summary.messages&&summary.recipients?'<p class="campaign-next-step">Kontakty są wybrane. Przygotuj wiadomości, aby sprawdzić treść i uruchomić kampanię.</p>':''}`;
 }
 function renderCampaignDelivery(data){
@@ -166,7 +171,7 @@ function campaignRecipientPagination(w,total,scope='recipient'){
 function renderCampaignRecipients(w,data){
  const root=$('#campaign-recipients');if(!root)return;
  if(!data){root.innerHTML='<p class="hint" role="status">Wczytuję odbiorców…</p>';return}
- root.innerHTML=`<div class="panel-head"><h2>Odbiorcy <span class="badge gray">${data.total}</span></h2><button type="button" class="secondary" data-campaign-recipient-add>Dodaj do kampanii</button></div>${campaignRecipientPagination(w,data.total)}<div class="campaign-people">${data.recipients.map(person=>`<details class="campaign-person" data-campaign-person="${person.id}" ${w.open.has(person.id)?'open':''}><summary><span class="campaign-person-chevron" aria-hidden="true">›</span><div class="campaign-person-identity"><strong data-no-translate>${esc(person.name)}</strong><small data-no-translate>${esc(person.email)}</small></div><div class="campaign-person-company" data-no-translate>${esc(person.company)}<small>${esc(person.role)}</small></div><span class="badge gray">${person.messages.length} <span>wiadomości</span></span>${badge(person.status)}</summary><div class="campaign-person-body"><div class="campaign-person-tags" data-no-translate>${person.tags.map(tag=>`<span class="badge gray">${esc(tag)}</span>`).join(' ')}</div>${person.messages.length?person.messages.map(message=>`<article class="campaign-person-message"><div><small><span>Krok</span> ${message.position+1}${campaignMessageChannel(message)}</small><strong data-no-translate>${esc(message.subject)}</strong><button type="button" class="link" data-action="message" data-id="${message.id}">Podgląd / edycja</button></div>${messageDeliveryProgress(message)}${campaignCallAction(message)}</article>`).join(''):'<p class="hint">Wiadomości dla tego odbiorcy nie zostały jeszcze przygotowane.</p>'}<div class="actions"><button type="button" class="link danger" data-campaign-recipient-remove="${person.id}">Usuń z kampanii</button></div></div></details>`).join('')||empty('Brak pasujących odbiorców','Sprawdź tagi, statusy kontaktów i warunki kampanii.')}</div>`;
+ root.innerHTML=`<div class="panel-head"><h2>Odbiorcy <span class="badge gray">${data.total}</span></h2><button type="button" class="secondary" data-campaign-recipient-add>Dodaj do kampanii</button></div>${campaignRecipientPagination(w,data.total)}<div class="campaign-people">${data.recipients.map(person=>`<details class="campaign-person" data-campaign-person="${person.id}" ${w.open.has(person.id)?'open':''}><summary><span class="campaign-person-chevron" aria-hidden="true">›</span><div class="campaign-person-identity"><strong data-no-translate>${esc(person.name)}</strong><small data-no-translate>${esc(person.email)}</small></div><div class="campaign-person-company" data-no-translate>${esc(person.company)}<small>${esc(person.role)}</small></div><span class="badge gray">${person.messages.length} <span>wiadomości</span></span>${badge(campaignRecipientEffectiveStatus(person))}</summary><div class="campaign-person-body"><div class="campaign-person-tags" data-no-translate>${person.tags.map(tag=>`<span class="badge gray">${esc(tag)}</span>`).join(' ')}</div>${person.messages.length?person.messages.map(message=>`<article class="campaign-person-message"><div><small><span>Krok</span> ${message.position+1}${campaignMessageChannel(message)}</small><strong data-no-translate>${esc(message.subject)}</strong><button type="button" class="link" data-action="message" data-id="${message.id}">Podgląd / edycja</button></div>${messageDeliveryProgress(message)}${campaignCallAction(message)}</article>`).join(''):'<p class="hint">Wiadomości dla tego odbiorcy nie zostały jeszcze przygotowane.</p>'}<div class="actions">${campaignRecipientStatusButton(person)}<button type="button" class="link danger" data-campaign-recipient-remove="${person.id}">Usuń z kampanii</button></div></div></details>`).join('')||empty('Brak pasujących odbiorców','Sprawdź tagi, statusy kontaktów i warunki kampanii.')}</div>`;
 }
 function renderCampaignSequence(c,data){
  const root=$('#campaign-sequence');if(!root)return;
@@ -405,15 +410,15 @@ function updateManualWaitCountdown(countdown){
  if(countdown.textContent!==text)countdown.textContent=text;
 }
 
-function updateManualQueueProgress(root,runs){
+function updateManualQueueProgress(root,runs,liveRuns){
  const aggregate=root.querySelector('[data-manual-queue-progress]');
  aggregate.hidden=!runs.length;
  if(!runs.length)return;
  const [progress,counts,activity]=aggregate.children;
- const active=runs.filter(task=>task.status==='running');
+ const active=liveRuns.filter(task=>task.status==='running');
  const done=runs.filter(task=>task.status==='done').length;
- const waiting=runs.filter(task=>task.status==='queued').length;
- const attention=runs.filter(task=>['paused','needs_review'].includes(task.status)).length;
+ const waiting=liveRuns.filter(task=>task.status==='queued').length;
+ const attention=runs.filter(task=>['paused','needs_review'].includes(task.status)||!liveRuns.length&&manualRunIsLive(task)).length;
  updateManualProgress(progress,'Ukończone zadania',done,runs.length);
  const totals=[['W trakcie',active.length],['Oczekuje',waiting],['Wstrzymane lub do sprawdzenia',attention]]
   .map(([label,count])=>`${translateUiText(label)} ${count}`).join(' · ');
@@ -430,15 +435,27 @@ function renderManualQueueRuns(campaignId,runs){
  w.manualRuns=runs;
  w.manualQueueError=false;
  updateManualWorkspaceStatus(w);
- const list=root.querySelector('[data-manual-queue-runs]');
  const notice=root.querySelector('[data-manual-queue-notice]');
+ const active=state.campaigns.find(c=>c.id===campaignId)?.status==='active';
+ const liveRuns=active?runs.filter(manualRunIsLive):[];
+ const needsAttention=runs.filter(task=>['paused','needs_review'].includes(task.status));
+ const layout=root.querySelector('.manual-queue-layout'),recovery=root.querySelector('[data-manual-queue-recovery]');
+ layout.hidden=!liveRuns.length;
+ recovery.hidden=!needsAttention.length;
+ if(recovery.hidden)recovery.open=false;
+ recovery.querySelector('strong').textContent=needsAttention.length;
+ updateManualQueueProgress(root,runs,liveRuns);
+ notice.hidden=false;
+ const label=translateUiText(liveRuns.length?'Kolejka pracuje':runs.length?'Kolejka nie pracuje':'Nie ma jeszcze uruchomionych zadań.');
+ if(notice.textContent!==label)notice.textContent=label;
+ renderManualQueueCards(root.querySelector('[data-manual-queue-runs]'),
+  [...liveRuns.filter(task=>task.status==='running'),...liveRuns.filter(task=>task.status==='queued')]);
+ renderManualQueueCards(recovery.querySelector('[data-recovery-runs]'),needsAttention);
+}
+
+function renderManualQueueCards(list,ordered){
  const rows=new Map([...list.children].map(row=>[Number(row.dataset.runId),row]));
- const labels={queued:'Oczekuje',running:'W trakcie',paused:'Wstrzymano',needs_review:'Wymaga sprawdzenia',done:'Zakończono'};
- updateManualQueueProgress(root,runs);
- notice.hidden=runs.length>0;
- const emptyLabel=translateUiText('Nie ma jeszcze uruchomionych zadań.');
- if(!notice.hidden&&notice.textContent!==emptyLabel)notice.textContent=emptyLabel;
- const ordered=[...runs.filter(task=>task.status==='running'),...runs.filter(task=>task.status!=='running')];
+ const labels={queued:'Oczekuje',running:'W trakcie',paused:'Wstrzymano',needs_review:'Wymaga sprawdzenia'};
  let nextRow=list.firstElementChild;
  for(const task of ordered){
   let row=rows.get(task.id);
@@ -521,7 +538,7 @@ function updateManualWorkspaceStatus(w){
  if(!campaign||!label)return;
  const data=w.data;
  label.textContent=translateUiText(campaignWorkspaceStatus(campaign,w,data?.summary,data?.delivery));
- label.previousElementSibling.classList.toggle('active',manualQueueActive(w));
+ label.previousElementSibling.classList.toggle('active',campaign.status==='active'&&manualQueueActive(w));
 }
 async function refreshManualQueue(){
  const root=$('#campaign-manual-queue');
@@ -536,6 +553,11 @@ async function refreshManualQueue(){
   const w=campaignWorkspace(campaignId);
   w.manualQueueError=true;
   updateManualWorkspaceStatus(w);
+  root.querySelector('.manual-queue-layout').hidden=true;
+  root.querySelector('[data-manual-queue-progress]').hidden=true;
+  root.querySelector('[data-manual-queue-runs]').replaceChildren();
+  const recovery=root.querySelector('[data-manual-queue-recovery]');
+  recovery.hidden=true;recovery.open=false;
   const notice=root.querySelector('[data-manual-queue-notice]');
   notice.hidden=false;
   if(notice.textContent!==error.message)notice.textContent=error.message;
@@ -595,14 +617,15 @@ function renderCampaignWorkspace(c){
     <div class="panel-head manual-queue-header">
      <h2>${label}</h2>
      ${c.channel==='mixed'&&c.status==='active'?`<button type="button" class="secondary" data-mixed-manual-start="${c.id}">Uruchom gotowe zadania</button>`:''}
-     <div class="manual-queue-layout" role="group" aria-label="${esc(translateUiText('Widok kolejki'))}">
+     <div class="manual-queue-layout" role="group" aria-label="${esc(translateUiText('Widok kolejki'))}" hidden>
       <button type="button" class="secondary" data-manual-queue-layout="list">Lista</button>
       <button type="button" class="secondary" data-manual-queue-layout="tiles">Kafelki</button>
      </div>
     </div>
     <div data-manual-queue-progress hidden>${manualProgressMarkup}<p class="hint" data-no-translate></p><p class="hint manual-queue-activity" data-no-translate hidden></p></div>
     <p class="hint" data-manual-queue-notice role="status">${esc(translateUiText('Wczytuję kolejkę…'))}</p>
-    <div data-manual-queue-runs></div>`:''}
+    <div data-manual-queue-runs></div>
+    <details data-manual-queue-recovery hidden><summary><span>Zadania do wznowienia lub sprawdzenia</span> · <strong></strong></summary><div data-recovery-runs></div></details>`:''}
   </section>`).join('')}`;
  if(manual){
   const queue=$('#campaign-manual-queue');
@@ -630,6 +653,9 @@ function renderCampaignWorkspaceLive(id){
  if(view!=='campaigns'||selectedCampaign!==id||!$('#campaign-workspace-header'))return;
  const c=state.campaigns.find(c=>c.id===id);if(!c)return;
  const w=campaignWorkspace(id),data=campaignWorkspaceData(w);
+ if(c.status!=='active'&&!w.manualQueueError&&w.manualRuns&&$('#campaign-manual-queue [data-manual-queue-runs]')?.childElementCount){
+  renderManualQueueRuns(id,w.manualRuns);
+ }
  renderCampaignWorkspaceHeader(c,w,data);$('#campaign-workspace-error').innerHTML=campaignWorkspaceError(w);
  if(!document.activeElement?.closest('#campaign-recipients'))renderCampaignRecipients(w,data);
  renderCampaignSequence(c,data);renderCampaignResults(data);renderCampaignMessageContactTiles(w,data);syncLanguages();
@@ -701,6 +727,45 @@ function showCampaignRecipientPicker(w){
  void search();
  syncLanguages();
 }
+function showCampaignRecipientStatus(w,person){
+ modal(`<h2>Status w kampanii</h2><p data-no-translate>${esc(person.name||person.email)}</p>
+  <p><span>Status z Kontaktów</span> ${badge(person.status)}</p>
+  <form id="campaign-recipient-status-form">
+   <label for="campaign-recipient-status-choice">Ustawienie dla tej kampanii</label>
+   <select id="campaign-recipient-status-choice">
+    <option value="inherit">Użyj statusu z Kontaktów</option>
+    <option value="paused">Wstrzymaj w tej kampanii</option>
+    <option value="blocked">Zablokuj w tej kampanii</option>
+   </select>
+   <p class="error" role="alert"></p>
+   <div class="actions"><button type="submit" class="primary">Zapisz zmiany</button><button type="button" class="secondary close">Anuluj</button></div>
+  </form>`);
+ const form=$('#campaign-recipient-status-form'),choice=$('#campaign-recipient-status-choice');
+ choice.value=person.campaign_status||'inherit';
+ form.onsubmit=event=>{
+  event.preventDefault();
+  const status=choice.value;
+  void run(event.submitter,async()=>{
+   try{
+    if(w.projectId!==state.seller_project.id||w.epoch!==simulationEpoch)throw Error('Zmieniono projekt lub tryb aplikacji.');
+    await api('campaign/recipients/status',{id:w.id,contact_id:person.id,project_id:w.projectId,status});
+    if(w.projectId!==state.seller_project.id||w.epoch!==simulationEpoch)return;
+    const simulation=monitoringSimulation?deliverySimulationRuns(w.projectId)[w.id]:null;
+    if(simulation){
+     for(const message of simulation.messages)if(message.contact_id===person.id)message.campaign_recipient_status=status==='inherit'?null:status;
+     saveSimulationResults();
+    }
+    if(form.isConnected)$('#modal').close();
+    await refresh();
+    toast(translateUiText('Zapisano status odbiorcy w kampanii.'));
+   }catch(error){
+    if(form.isConnected&&$('#modal').open)form.querySelector('[role=alert]').textContent=translateUiText(error.message);
+    else toast(translateUiText(error.message));
+   }
+  });
+ };
+ syncLanguages();
+}
 function confirmCampaignRecipientRemoval(w,person){
  modal(`<h2>Usunąć odbiorcę z kampanii?</h2><p><strong data-no-translate>${esc(person.name||person.email)}</strong></p>
   <p>Oczekujące kroki tej osoby zostaną anulowane. Kontakt i historia wysłanych wiadomości pozostaną zapisane.</p>
@@ -717,6 +782,10 @@ document.addEventListener('click',event=>{
  if(view!=='campaigns'||!selectedCampaign)return;
  const w=campaignWorkspace(selectedCampaign),button=event.target.closest('button');if(!button||button.disabled)return;
  if(button.matches('[data-campaign-recipient-add]'))showCampaignRecipientPicker(w);
+ if(button.matches('[data-campaign-recipient-status]')){
+  const person=w.data?.recipients.find(person=>person.id===Number(button.dataset.campaignRecipientStatus));
+  if(person)showCampaignRecipientStatus(w,person);
+ }
  if(button.matches('[data-campaign-recipient-remove]')){
   const person=w.data?.recipients.find(person=>person.id===Number(button.dataset.campaignRecipientRemove));
   if(person)confirmCampaignRecipientRemoval(w,person);

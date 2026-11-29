@@ -36,8 +36,13 @@ const assert=require('node:assert/strict');
       await page.locator('#content .topline [data-manual-contact-company], .dashboard-welcome [data-manual-contact-company]').click();
       await page.locator('#contact-form #contact-intake-text').waitFor();
       assert.equal(await page.locator('#new-contact-company').inputValue(),'');
-      if(route!=='#dashboard')await page.locator('#contact-form [data-contact-intake-cancel]').click();
+      await page.locator('#contact-form [data-contact-intake-cancel]').click();
     }
+    await page.locator('#dashboard-audience').fill('Manufacturers operating in Poland');
+    assert.equal(await page.locator('#dashboard-search-form button[type=submit]').isDisabled(),false);
+    await page.locator('nav [data-view="contacts"]').click();
+    await page.getByRole('heading',{name:'Kontakty',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Dodaj kontakt ręcznie',exact:true}).click();
     await page.route('**/api/contacts/parse',route=>{
       assert.match(route.request().postDataJSON().image,/^data:image\/jpeg;base64,/);
       return route.fulfill({json:{fields:{name:'Dashboard QA',company:'Fixture Company'}}});
@@ -68,11 +73,6 @@ const assert=require('node:assert/strict');
     await page.getByRole('button',{name:'Zapisz kontakt'}).click();
     await page.locator('#contact-form').waitFor({state:'hidden'});
     await page.unroute('**/api/contacts/parse');
-    await page.locator('#dashboard-audience').fill('Manufacturers operating in Poland');
-    assert.equal(await page.locator('#dashboard-search-form button[type=submit]').isDisabled(),false);
-
-    await page.locator('nav [data-view="contacts"]').click();
-    await page.getByRole('heading',{name:'Kontakty',exact:true}).waitFor();
     await page.getByRole('cell',{name:'Dashboard QA dashboard-qa@example.com'}).waitFor();
     const contactRow=page.getByRole('row',{name:/dashboard-qa@example.com/});
     assert.equal(await contactRow.getByRole('link',{name:'+49 (0)2203 / 297 11 10'}).getAttribute('href'),'tel:+4922032971110');

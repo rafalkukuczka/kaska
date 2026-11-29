@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import sequence_conditions
 import sequence_delivery
 from phone_campaigns import dial_number
+from campaign_edit import recipient_statuses
 
 
 def email_totals(c, midnight):
@@ -39,6 +40,7 @@ def annotate(c, campaign, messages, now=None):
     smtp = bool(os.getenv('SMTP_HOST') and os.getenv('SMTP_FROM'))
     counts = {}
     next_times = []
+    recipient_overrides = recipient_statuses(c,campaign['id'])
     for message in messages:
         code = message['status']
         earliest = None
@@ -47,6 +49,8 @@ def annotate(c, campaign, messages, now=None):
         step = steps.get(position)
         channel = (step['channel'] if step else None) or campaign['channel']
         message['delivery_channel'] = channel
+        override = recipient_overrides.get(message['contact_id'])
+        message['campaign_recipient_status'] = override
         if mixed and channel == 'phone':
             research = json.loads(person['research_data'] or '{}') if person else {}
             message['dial'] = dial_number(research.get('work_phone'))
@@ -55,7 +59,9 @@ def annotate(c, campaign, messages, now=None):
             previous = [row for row in by_person.get(message['contact_id'], []) if row['position'] < position]
             legacy_linkedin = not mixed and channel == 'linkedin'
             uses_smtp_limits = channel == 'email'
-            if not legacy_linkedin and campaign['status'] != 'active':
+            if override:
+                code = 'campaign_contact_' + override
+            elif not legacy_linkedin and campaign['status'] != 'active':
                 code = 'paused' if campaign['status'] == 'paused' else 'not_started'
             elif not legacy_linkedin and simulation and simulation['value'] == 'on':
                 code = 'simulation'

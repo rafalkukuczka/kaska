@@ -10,7 +10,7 @@ const sequenceChannels={
  phone:{label:'Telefon',action:'Dodaj do wydzwonienia',icon:'☎'},
  manual:{label:'Manual interaction',action:'Zadanie w przeglądarce',icon:'↗'},
 };
-function builderStepChannel(step){return $('#build-channel')?.value==='manual'?'manual':step.querySelector('[name=step_channel]')?.value||'email'}
+function builderStepChannel(step){return step.querySelector('[name=step_channel]')?.value||'email'}
 function resetSequence(){builderConditions=[];builderSelectedStep=0;sequenceInsertAt=null;sequenceCamera={x:0,y:0,scale:1,fitted:false}}
 function phoneSequenceEditor(){return $('#sequence-map')?.phoneEditor}
 function sequenceConditionMarkup(rules,position,y,x){
@@ -79,7 +79,6 @@ function insertBuilderSequenceStep(position,channel){
  const previous=position?Number(rows[position-1].querySelector('[name=delay]').value)||0:-1;
  const day=Math.max(0,previous+(rows[position]?1:3)),shift=rows[position]?Math.max(0,day-Number(rows[position].querySelector('[name=delay]').value)+1):0;
  if(day>365||rows.some((row,index)=>index>=position&&Number(row.querySelector('[name=delay]').value)+shift>365))return toast('Dni sekwencji muszą mieścić się w zakresie 0–365.');
- if(channel!=='manual')useIndividualChannels();
  addStep(channel);const added=$('#steps').lastElementChild;
  if(rows[position])$('#steps').insertBefore(added,rows[position]);
  added.querySelector('[name=delay]').value=day;

@@ -39,8 +39,11 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   jobs[0].completed=4;
   await page.evaluate(async()=>pollBackgroundProgress());
   assert.equal(await page.locator('#contact-form [name=name]').inputValue(),'Keep this draft');
-  assert.equal(await page.locator('#background-progress progress').getAttribute('value'),'4');
+  const modalProgress=page.locator('#modal-feedback > #background-progress progress');
+  await modalProgress.waitFor();
+  assert.equal(await modalProgress.getAttribute('value'),'4');
   await page.locator('#modal > button.close').click();
+  await page.locator('body > #background-progress').waitFor();
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:'test-results/progress-mobile.png'});
   const bounds=await page.locator('#background-progress').boundingBox();
@@ -165,15 +168,25 @@ with sqlite3.connect(sys.argv[1]) as db:
   await firstTile.getByText('W kontaktach',{exact:true}).waitFor();
   assert.equal(await background(firstTile),'rgb(237, 249, 242)');
   assert.notEqual(await background(secondTile),'rgb(237, 249, 242)');
-  await page.route('**/api/lead-search/contact-search',route=>route.fulfill({json:{contacts:[],enrichment:[
-   {provider:'Chrome headless',status:'ok',added:0,urls:['https://first.example/contact']},
-   {provider:'Hunter',status:'ok',added:0}
-  ]}}));
+  let finishContactSearch;
+  const contactSearchGate=new Promise(resolve=>finishContactSearch=resolve);
+  await page.route('**/api/lead-search/contact-search',async route=>{
+   await contactSearchGate;
+   await route.fulfill({json:{contacts:[],enrichment:[
+    {provider:'Chrome headless',status:'ok',added:0,urls:['https://first.example/contact']},
+    {provider:'Hunter',status:'ok',added:0}
+   ]}});
+  });
   await firstTile.locator('summary').click();
   const hunterRequest=page.waitForRequest(request=>request.url().endsWith('/api/lead-search/contact-search'));
   assert.equal(await firstTile.getByRole('button',{name:/Zbadaj dane kontaktowe/}).count(),1);
   await firstTile.getByRole('button',{name:'Zbadaj dane kontaktowe',exact:true}).click();
   assert.equal((await hunterRequest).postDataJSON().provider,'auto');
+  await modalProgress.waitFor();
+  assert.equal(await modalProgress.getAttribute('aria-label'),'Wyszukiwanie kontaktów firmy');
+  assert.equal(await page.locator('body > #background-progress').count(),0);
+  finishContactSearch();
+  await modalProgress.waitFor({state:'detached'});
   const trace=page.locator('#lead-contact-content .enrichment-trace');
   await trace.getByText('Chrome headless',{exact:true}).waitFor();
   await trace.getByText('Hunter',{exact:true}).waitFor();
@@ -271,6 +284,9 @@ with sqlite3.connect(sys.argv[1]) as db:
   await group.getByText('Second',{exact:true}).waitFor();
   assert.deepEqual(researched,['first.example','second.example']);
   await group.locator('[data-select-bulk-contact-all]').check();
+  await group.getByRole('button',{name:'Zapisz w Kontaktach'}).click();
+  await page.locator('#modal-feedback > #toast').getByText('Dodaj co najmniej jeden tag.',{exact:true}).waitFor();
+  assert.deepEqual(saved,[]);
   await selectContactTags(group,'Wyniki zbiorcze');
   await group.getByRole('button',{name:'Zapisz w Kontaktach'}).click();
   await page.locator('#modal').waitFor({state:'hidden'});
@@ -372,10 +388,11 @@ with sqlite3.connect(sys.argv[1]) as db:
   await page.locator('#contact-send-history').getByText('Brak wiadomości do tego kontaktu.',{exact:true}).waitFor();
   await page.locator('#modal > button.close').click();
   const savedContactRow=page.locator('#contacts-body tr').filter({hasText:'Second Contact'});
-  await savedContactRow.getByRole('button',{name:'Blokuj',exact:true}).click();
-  await savedContactRow.getByText('Zablokowany',{exact:true}).waitFor();
-  await savedContactRow.getByRole('button',{name:'Odblokuj',exact:true}).click();
-  await savedContactRow.getByText('Aktywna',{exact:true}).waitFor();
+  const savedContactStatus=savedContactRow.getByRole('combobox',{name:'Status kontaktu'});
+  await savedContactStatus.selectOption({label:'Blokuj'});
+  await savedContactStatus.locator('option:checked').filter({hasText:'Zablokowany'}).waitFor({state:'attached'});
+  await savedContactStatus.selectOption({label:'Odblokuj'});
+  await savedContactStatus.locator('option:checked').filter({hasText:'Aktywna'}).waitFor({state:'attached'});
   await page.locator('nav [data-view=reports]').click();
   const errorReport=page.locator('.reports-errors');
   await errorReport.locator('.reports-error-bar').waitFor();

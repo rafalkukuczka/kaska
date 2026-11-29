@@ -32,7 +32,7 @@ function renderCampaignCalendar(){
   void loadCampaignCalendar(existing,model,true);
   return;
  }
- host.innerHTML=renderTop('Kalendarz kampanii','Plan wysyłek i zadań w kampaniach tego projektu.',`<button type="button" class="secondary" data-view="campaigns">← Wszystkie kampanie</button>`)+`
+ host.innerHTML=renderTop('Kalendarz kampanii','Plan wysyłek i zadań w kampaniach tego projektu.',`<div class="actions"><button type="button" class="secondary" data-view="campaigns">← Wszystkie kampanie</button><button type="button" class="secondary" data-view="campaign-actions">Kolejka działań</button></div>`)+`
   <section class="panel campaign-calendar" id="campaign-calendar">
    <div class="campaign-calendar-toolbar">
     <div class="actions" role="group" aria-label="Nawigacja kalendarza">

@@ -12,7 +12,27 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await page.addInitScript(()=>localStorage.setItem('kaska-simulation','off'));
   await page.route('https://tile.openstreetmap.org/**',route=>route.abort());
   page.on('pageerror',error=>errors.push(error.message));
+  const usageSeed=spawnSync('python',['-c',`
+import sqlite3,sys,time
+with sqlite3.connect(sys.argv[1]) as c:
+ rows=[(1,time.time()-index) for index in range(251)]+[(1,time.time()-20*86400),(2,time.time())]
+ c.executemany("""INSERT INTO openai_requests(operation_id,project_id,action,model,created,duration_ms,input_tokens,output_tokens,web_calls,cost_nanos)
+ VALUES('fixture',?,'research','fixture-model',?,1000,10,5,0,1000000)""",rows)
+`,path.join(data,'openai-usage.sqlite3')],{encoding:'utf8'});
+  assert.equal(usageSeed.status,0,usageSeed.stderr);
   await page.goto('http://localhost:8808');await page.locator('#dashboard-activity-chart svg').waitFor();
+  const costs=page.locator('#dashboard-openai-report'),activity=page.locator('.dashboard-charts > .dashboard-activity');
+  await costs.locator('#reports-ai-chart svg').waitFor();
+  const costTotal=costs.locator('.reports-ai-totals strong').first();
+  assert.equal(await costTotal.innerText(),'252');
+  const desktopCosts=await costs.boundingBox(),desktopActivity=await activity.boundingBox();
+  assert.ok(desktopCosts.x>=desktopActivity.x+desktopActivity.width&&desktopCosts.y===desktopActivity.y);
+  await costs.getByRole('button',{name:'Starsze',exact:true}).click();
+  await costs.getByText('2 / 2',{exact:false}).waitFor();
+  await costs.locator('#reports-ai-metric').selectOption('duration');
+  assert.equal(await costs.locator('svg').getAttribute('aria-label'),'Sekundy na zapytanie');
+  await costs.locator('#reports-ai-chart-type').selectOption('bar');
+  assert.equal(await costs.locator('.reports-ai-bar').count(),2);
   assert.equal(await page.locator('[data-flow-metric]').count(),5);
   assert.equal(await page.locator('[data-flow-metric=contacted] strong').innerText(),'0');
   assert.equal(await page.locator('[data-flow-metric=reply] strong').innerText(),'—');
@@ -45,13 +65,15 @@ with sqlite3.connect(sys.argv[1]) as c:
   await page.locator('.dashboard-flow').screenshot({path:'test-results/dashboard-flow-desktop.png'});
   assert.equal(await page.locator('[data-activity-total=sent]').innerText(),'2051');
   assert.equal(await page.locator('[data-activity-total=replies]').innerText(),'2');
-  assert.equal(await page.locator('.activity-data tbody tr').count(),30);
+  assert.equal(await activity.locator('.activity-data tbody tr').count(),30);
   await page.selectOption('#dashboard-activity-range','7');
-  assert.equal(await page.locator('.activity-data tbody tr').count(),7);
+  assert.equal(await activity.locator('.activity-data tbody tr').count(),7);
+  await costTotal.filter({hasText:'251'}).waitFor();
   assert.equal(await page.locator('[data-activity-total=sent]').innerText(),'2051');
   const boundary=await page.evaluate(()=>activityDayKey(Date.parse('2026-10-26T23:30:00Z')/1000));
   assert.equal(boundary,'2026-10-27');
   await page.evaluate(async()=>chooseSellerProject('seller-projects/select',{project_id:2}));
+  await costTotal.filter({hasText:/^1$/}).waitFor();
   assert.equal(await page.locator('[data-activity-total=sent]').innerText(),'1');
   assert.equal(await page.locator('[data-activity-total=replies]').innerText(),'1');
   await page.evaluate(async()=>chooseSellerProject('seller-projects/select',{project_id:1}));
@@ -61,6 +83,7 @@ with sqlite3.connect(sys.argv[1]) as c:
   assert.equal(await page.locator('[data-flow-metric=reply] strong').innerText(),'100%');
   await page.evaluate(()=>{
    const now=Date.now();deliverySimulationRuns()[999]={campaign_id:999,status:'paused',created:now-4000,at:now,elapsed:4000,messages:[{id:999,contact_id:999,position:0,original_status:'queued',status:'sent',sent_at:now/1000}],replies:[]};
+   state.replies=demoInboxReplies(state);
    renderDashboardActivity();
   });
   assert.equal(await page.locator('[data-activity-total=sent]').innerText(),'1');
@@ -68,6 +91,8 @@ with sqlite3.connect(sys.argv[1]) as c:
   await page.waitForFunction(()=>deliverySimulationSignature.includes('"paused"'));
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  const mobileCosts=await costs.boundingBox(),mobileActivity=await activity.boundingBox();
+  assert.ok(mobileCosts.y>=mobileActivity.y+mobileActivity.height);
   await page.locator('.dashboard-activity').screenshot({path:'test-results/dashboard-activity-mobile.png'});
   await page.locator('.dashboard-flow').screenshot({path:'test-results/dashboard-flow-mobile.png'});
   await page.locator('#ui-language').selectOption('en');
@@ -98,10 +123,11 @@ with sqlite3.connect(sys.argv[1]) as c:
   await page.waitForFunction(()=>monitoringSimulation);
   assert.equal(await page.locator('[data-activity-total=sent]').innerText(),'2051');
   assert.equal(await page.locator('#dashboard-activity-chart .badge').count(),0);
-  await page.route('**/api/reports?days=90',route=>route.fulfill({status:500,json:{error:'Fixture unavailable'}}));
+  const reportsErrorRoute=url=>url.pathname==='/api/reports'&&url.searchParams.get('days')==='90';
+  await page.route(reportsErrorRoute,route=>route.fulfill({status:500,json:{error:'Fixture unavailable'}}));
   await page.selectOption('#reports-days','90');
-  await page.getByRole('alert').filter({hasText:'Could not load reports.'}).waitFor();
-  await page.unroute('**/api/reports?days=90');
+  await page.getByRole('alert').filter({hasText:/Could not load reports|Nie udało się wczytać raportów/}).waitFor();
+  await page.unroute(reportsErrorRoute);
   await page.locator('#reports-refresh').click();
   await page.waitForFunction(()=>reportsSnapshot?.days===90);
   assert.equal(await page.locator('[data-activity-total=sent]').innerText(),'2051');
