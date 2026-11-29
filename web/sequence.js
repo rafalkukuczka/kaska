@@ -49,7 +49,10 @@ function sequenceSceneMarkup(steps){
     channel=builderStepChannel(step);
     const definition=sequenceChannels[channel],delay=Math.max(0,day-previous);
     if(delay||position)html+=`<div class="sequence-wait" data-x="${axis+17}" data-y="${addY+40}">${delay?`<span>Odczekaj</span> ${delay} <span>${delay===1?'dzień':'dni'}</span>`:'Po poprzednim kroku'}</div>`;
-    summary=`<span class="sequence-channel-icon" aria-hidden="true">${definition.icon}</span><strong>${definition.action}</strong><span class="sequence-step-title" data-no-translate>${esc(step.querySelector('[name=subject]').value)}</span>`;
+    const title=step.querySelector('[data-step-title]').value.trim();
+    summary=`<span class="sequence-channel-icon" aria-hidden="true">${definition.icon}</span>${title?
+     `<strong class="sequence-custom-title" data-no-translate title="${esc(title)}">${esc(title)}</strong><span class="sequence-step-title">${definition.action}</span>`:
+     `<strong>${definition.action}</strong><span class="sequence-step-title" data-no-translate>${esc(step.querySelector('[name=subject]').value)}</span>`}`;
    }
    html+=`<button type="button" class="sequence-node ${channel?'sequence-channel-node':'email-node'} ${position===builderSelectedStep?'selected':''}" data-channel="${channel}" data-x="${x}" data-y="${y}" data-flow-step="${position}">${summary}</button>`;
    paths.push(`M${axis} ${y+95} V${y+130}`);y+=130;

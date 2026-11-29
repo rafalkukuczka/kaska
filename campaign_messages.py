@@ -36,15 +36,19 @@ def contact_history(connection, contact_id, project_id):
     return list(queues.values())
 
 
-def page(db,campaign_id,page_number=1,page_size=25,*,calls_only=False):
+def page(db,campaign_id,page_number=1,page_size=25,*,calls_only=False,channel=None):
     campaign_id=int(campaign_id);page_number=int(page_number);page_size=int(page_size)
     if page_number<1 or page_size not in (10,25,50,100):raise ValueError('Nieprawidłowa strona wiadomości.')
+    if channel is not None and channel not in sequence_delivery.CHANNELS:raise ValueError('Nieznany kanał wiadomości.')
     with db() as c:
         campaign=c.execute("SELECT * FROM campaigns WHERE id=? AND status!='deleted'",(campaign_id,)).fetchone()
         if not campaign:raise ValueError('Nie znaleziono kampanii.')
+        channels={row['channel'] or campaign['channel'] for row in c.execute(
+            'SELECT DISTINCT channel FROM steps WHERE campaign_id=?',(campaign_id,))}
+        channels=[option for option in sequence_delivery.CHANNELS if option in channels]
         if calls_only:
             if campaign['channel']!='mixed':
-                return {'messages':[],'total':0,'page':1,'page_size':page_size}
+                return {'messages':[],'total':0,'page':1,'page_size':page_size,'channels':channels}
             rows=[dict(row) for row in c.execute("""SELECT m.*,t.email,t.name AS contact_name FROM messages m
                 JOIN contacts t ON t.id=m.contact_id JOIN steps s ON s.campaign_id=m.campaign_id AND s.position=m.position
                 WHERE m.campaign_id=? AND s.channel='phone' AND m.status='queued' AND m.deleted=0
@@ -54,13 +58,22 @@ def page(db,campaign_id,page_number=1,page_size=25,*,calls_only=False):
             total=len(ready)
             page_number=min(page_number,max(1,math.ceil(total/page_size)))
             start=(page_number-1)*page_size
-            return {'messages':ready[start:start+page_size],'total':total,'page':page_number,'page_size':page_size}
-        total=c.execute('SELECT COUNT(*) FROM messages WHERE campaign_id=? AND deleted=0',(campaign_id,)).fetchone()[0]
+            return {'messages':ready[start:start+page_size],'total':total,'page':page_number,'page_size':page_size,'channels':channels}
+        source='FROM messages m WHERE m.campaign_id=? AND m.deleted=0'
+        args=(campaign_id,)
+        if channel:
+            source=f'''FROM messages m JOIN campaigns p ON p.id=m.campaign_id
+                {sequence_delivery.STEP_JOIN} WHERE m.campaign_id=? AND m.deleted=0
+                AND {sequence_delivery.EFFECTIVE_CHANNEL}=?'''
+            args+=(channel,)
+        total=c.execute(f'SELECT COUNT(*) {source}',args).fetchone()[0]
         page_number=min(page_number,max(1,math.ceil(total/page_size)))
         # Use the SMTP queue order, including the stable tie-breaker for equal due dates.
-        rows=[dict(row) for row in c.execute('SELECT m.*,t.email FROM messages m LEFT JOIN contacts t ON t.id=m.contact_id WHERE m.campaign_id=? AND m.deleted=0 ORDER BY m.due,m.id LIMIT ? OFFSET ?',(campaign_id,page_size,(page_number-1)*page_size))]
+        rows=[dict(row) for row in c.execute(f'''SELECT m.*,
+            (SELECT t.email FROM contacts t WHERE t.id=m.contact_id) AS email {source}
+            ORDER BY m.due,m.id LIMIT ? OFFSET ?''',(*args,page_size,(page_number-1)*page_size))]
         delivery_status.annotate(c,campaign,rows)
-    return {'messages':rows,'total':total,'page':page_number,'page_size':page_size}
+    return {'messages':rows,'total':total,'page':page_number,'page_size':page_size,'channels':channels}
 
 
 def remove(db,item):

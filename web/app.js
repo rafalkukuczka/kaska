@@ -5,6 +5,7 @@ const leadWorkspaceRoutes = {
  prospecting: 'prospecting/kontakty',
 };
 let state, view=viewFromHash(location.hash)||'dashboard', selectedCampaign=campaignIdFromHash(location.hash);
+let campaignListFilter=location.hash==='#campaigns/review'?'review':'all';
 let pendingContactId=contactIdFromHash(location.hash);
 const $=s=>document.querySelector(s);
 function normalizeWebsite(value){
@@ -61,21 +62,68 @@ async function refresh(){
  syncSellerProject();finishProspectDraft();render();syncLanguages();openPendingContactIntake();
  openContactFromRoute();
 }
-function modal(content){$('#modal-content').innerHTML=content;if($('#campaign-form')){$('#campaign-form').insertAdjacentHTML('afterbegin',`<label>Strona firmy (dowolna firma dla tej kampanii)</label><div class="actions"><input id="company-url" placeholder="https://twoja-firma.pl" aria-label="Strona firmy"><button type="button" class="secondary" data-action="research">Pobierz opis firmy</button></div><p id="research-status" class="hint">Opiszesz ofertę ręcznie albo pobierzesz kontekst z publicznej strony firmy. Sprawdź wynik przed zapisem.</p>`)}$('#modal').showModal()}
-function campaignRows(){
+function modal(content){$('#modal-content').innerHTML=content;$('#modal').showModal()}
+function campaignMessageCounts(campaign){
+ const counts={total:campaign.message_count,sent:campaign.sent_count,queued:campaign.queued_count,sending:campaign.sending_count,uncertain:campaign.uncertain_count};
+ const run=monitoringSimulation?deliverySimulationRuns()[campaign.id]:null;
+ for(const message of run?.messages||[]){
+  if(message.original_status===message.status)continue;
+  if(Object.hasOwn(counts,message.original_status))counts[message.original_status]--;
+  if(Object.hasOwn(counts,message.status))counts[message.status]++;
+ }
+ return counts;
+}
+function campaignsToReview(){
+ return state.campaigns.filter(campaign=>['draft','paused'].includes(campaign.status)&&campaignMessageCounts(campaign).queued>0);
+}
+function dashboardCampaignNextStep(campaign,counts){
+ if(campaign.channel==='phone')return ['open','Otwórz kampanię'];
+ if(counts.uncertain)return ['messages','Sprawdź wysyłkę'];
+ if(campaign.status==='active')return counts.queued||counts.sending?['messages','Monitoruj kampanię']:['results','Zobacz wyniki'];
+ if(!counts.total)return ['prepare','Przygotuj wiadomości'];
+ if(counts.queued)return campaign.status==='paused'?['resume','Wznów kampanię']:['review','Sprawdź wiadomości'];
+ return ['results','Zobacz wyniki'];
+}
+function campaignRows(campaigns,dashboard){
  const types={email:'E-mail',linkedin:'LinkedIn',manual:'Manual interaction',phone:'Telefoniczna',mixed:'Wielokanałowa'};
- return state.campaigns.map(campaign=>{
-  const messages=state.messages.filter(message=>message.campaign_id===campaign.id);
-  const sent=messages.filter(message=>message.status==='sent').length;
+ return campaigns.map(campaign=>{
+  const counts=campaignMessageCounts(campaign);
+  const [next,label]=dashboard?dashboardCampaignNextStep(campaign,counts):[];
   return `<tr><td><strong>${esc(campaign.name)}</strong><small>${esc(campaign.audience||campaignAudience(campaign))}</small></td>
    <td>${esc(translateUiText(types[campaign.channel]||types.email))}</td><td>${badge(campaign.status)}</td>
-   <td>${campaign.channel==='phone'?'—':sent+' / '+messages.length}</td><td>
-   <button class="link" data-action="campaign" data-id="${campaign.id}">Otwórz →</button>
+   <td>${campaign.channel==='phone'?'—':counts.sent+' / '+counts.total}</td><td>
+   ${dashboard?`<button type="button" class="link dashboard-campaign-next" data-dashboard-campaign-next="${next}" data-id="${campaign.id}">${label}</button>`:
+   `<button class="link" data-action="campaign" data-id="${campaign.id}">Otwórz →</button>`}
    <button class="link" data-action="edit-campaign" data-id="${campaign.id}">Edytuj</button>
    <button class="link danger" data-action="delete-campaign" data-id="${campaign.id}">Usuń kampanię</button></td></tr>`;
  }).join('');
 }
-function campaignTable(){return state.campaigns.length?`<div class="table-wrap"><table><thead><tr><th>Kampania</th><th>Typ</th><th>Status</th><th>Wysłano</th><th></th></tr></thead><tbody>${campaignRows()}</tbody></table></div>`:empty('Twoja pierwsza kampania zaczyna się tutaj','Dodaj kontakty, opisz ofertę i przygotuj wiadomości.')}
+function campaignTable({dashboard=false,review=false}={}){
+ const campaigns=review?campaignsToReview():state.campaigns;
+ if(!campaigns.length)return review?empty('Brak kampanii do sprawdzenia','Tutaj pojawią się szkice i wstrzymane kampanie z oczekującymi wiadomościami.'):
+  empty('Twoja pierwsza kampania zaczyna się tutaj','Dodaj kontakty, opisz ofertę i przygotuj wiadomości.');
+ return `<div class="table-wrap"><table><thead><tr><th>Kampania</th><th>Typ</th><th>Status</th><th>Wysłano</th><th>${dashboard?'Następny krok':''}</th></tr></thead><tbody>${campaignRows(campaigns,dashboard)}</tbody></table></div>`;
+}
+document.addEventListener('click',event=>{
+ const button=event.target.closest('[data-dashboard-campaign-next]');
+ if(!button)return;
+ const id=Number(button.dataset.id),next=button.dataset.dashboardCampaignNext;
+ void run(button,async()=>{
+  if(next==='resume'){await showCampaignPreflight(id);return}
+  if(['messages','review','results'].includes(next)){
+   const workspace=campaignWorkspace(id);
+   workspace.tab=next==='results'?'results':'messages';
+   workspace.awaitReview=next==='review';
+   if(workspace.tab==='messages'){
+    const page=campaignMessagePage(id);
+    Object.assign(page,{channel:'',callsOnly:false,page:1,bulk:false,loaded:false,total:0,messages:[]});
+    page.selected.clear();
+   }
+  }
+  campaignListFilter='all';selectedCampaign=id;view='campaigns';render();syncLanguages();
+  if(next==='prepare')await prepareCampaignMessages(id);
+ });
+});
 function replyMailLinks(reply,contact){
  const email=String(reply.email||contact?.email||'').trim();
  const valid=value=>/^[^\s@<>;,?&:#]+@[^\s@<>;,?&:#]+\.[^\s@<>;,?&:#]+$/.test(value);
@@ -124,13 +172,14 @@ function leadSearchForm(leads=false){
  const limit=dashboardCompanyLimit(project.id);
  return `<${leads?'div':'form'} id="dashboard-search-form" data-project-id="${project.id}" data-search-view="${leads?'leads':'dashboard'}">
    <label class="welcome-search-label" for="dashboard-audience">Doprecyzuj wyszukiwanie (opcjonalnie)</label>
+   ${leads?'':'<div class="dashboard-search-controls">'}
    <div class="welcome-search"><input id="dashboard-audience" value="${esc(draft)}" maxlength="${leads?3000:1200}" placeholder="np. tym razem tylko producenci żywności">
      <button type="submit" class="primary" ${leads?'id="prospect-search" form="prospect-form"':''} ${dashboardCanSearch(project,draft)?'':'disabled'}>Szukaj <span aria-hidden="true">↗</span></button></div>
    ${leads?'':`<label class="dashboard-company-limit" for="lead-company-limit">Limit firm
-     <select id="lead-company-limit" name="company_limit">${dashboardCompanyLimits.map(option=>`<option value="${option}" ${option===limit?'selected':''}>${option}</option>`).join('')}</select></label>`}
+     <select id="lead-company-limit" name="company_limit">${dashboardCompanyLimits.map(option=>`<option value="${option}" ${option===limit?'selected':''}>${option}</option>`).join('')}</select></label></div>`}
    <p class="hint dashboard-search-context">${leads ? '<span>Puste pole oznacza wyszukiwanie według projektu.</span>' :
      `<span>Korzystasz z kryteriów projektu</span> <strong data-no-translate>${esc(project.name)}</strong> <button type="button" class="link" data-view="project">Zmień kryteria</button>`}</p>
-   ${leads?'':'<p class="hint">Puste pole oznacza wyszukiwanie według projektu. Doprecyzowanie dotyczy tylko tego wyszukiwania.</p>'}
+   ${leads?'':'<p class="hint">Doprecyzowanie dotyczy tylko tego wyszukiwania.</p>'}
    ${leads?'':`<div class="dashboard-search-progress" data-dashboard-search-progress hidden>
      <div class="background-progress-heading">
        <strong role="status" id="dashboard-search-stage"></strong>
@@ -144,14 +193,7 @@ function leadSearchForm(leads=false){
  </${leads?'div':'form'}>`;
 }
 function dashboardWelcomePanel(){
- return welcomePanel('Kogo dziś szukamy?', leadSearchForm(), dashboardShortcuts());
-}
-function dashboardShortcuts(){
- return `<div class="welcome-shortcuts"><button type="button" class="secondary" data-view="contacts">Twoje kontakty</button>${manualContactButton()}<button type="button" class="secondary" data-view="reports">Zobacz raporty</button><button type="button" class="secondary" data-action="new-campaign">Nowa kampania</button></div>`;
-}
-function welcomePanel(title, search, shortcuts=''){
- const project=sellerProject();
- return `<section class="hero dashboard-welcome"><div class="welcome-decoration welcome-decoration-left" aria-hidden="true"></div><div class="welcome-decoration welcome-decoration-right" aria-hidden="true"></div><div class="welcome-content"><div class="welcome-intro"><img src="/assets/kaska.png" alt="" class="welcome-avatar"><div><p class="welcome-greeting">Dobrze Cię widzieć!</p><h2>${title}</h2></div></div>${search}${shortcuts}<p class="welcome-project"><span>Bieżący projekt:</span> <strong data-no-translate>${esc(project.name)}</strong></p></div></section>`;
+ return `<section class="hero dashboard-welcome"><div class="welcome-decoration welcome-decoration-left" aria-hidden="true"></div><div class="welcome-decoration welcome-decoration-right" aria-hidden="true"></div><div class="welcome-content"><div class="welcome-intro"><img src="/assets/kaska.png" alt="" class="welcome-avatar"><h2>Kogo dziś szukamy?</h2></div>${leadSearchForm()}</div></section>`;
 }
 function renderLeadWorkspace(){
  const projectId=sellerProject().id;
@@ -194,12 +236,18 @@ function bindProspectingSearch(){
   }
  };
 }
-function render(){renderSimulationControl();renderBackgroundProgress();if(state)renderProjectPicker();if(!state||view==='builder')return;history.replaceState(null,'',view==='campaigns'&&selectedCampaign?campaignHash(selectedCampaign):view==='contacts'&&contactIdFromHash(location.hash)?location.hash:'#'+(leadWorkspaceRoutes[view]||view));document.querySelectorAll('aside [data-view]').forEach(b=>b.classList.toggle('selected',b.dataset.view===(view==='prospecting'?'dashboard':['campaign-calendar','campaign-actions'].includes(view)?'campaigns':view)));$('#breadcrumb').textContent='Przestrzeń robocza / '+({dashboard:'Dashboard',reports:'Raporty',administration:'Administracja',project:'Projekt',companies:'Firmy',contacts:'Kontakty',campaigns:'Kampanie','campaign-actions':'Kolejka działań','campaign-calendar':'Kalendarz kampanii',inbox:'Odpowiedzi',settings:'Integracje',signals:'Sygnały sprzedażowe'}[view]);const el=$('#content');if(view==='lead-discover'){$('#breadcrumb').textContent='Przestrze\u0144 robocza / Discover';renderLeadDiscoverPage();return}if(leadWorkspaceRoutes[view]){renderLeadWorkspace();return}if(view==='companies'){void renderCompanies();return}if(view==='library'){renderLibrary();return}if(view==='project'){renderSellerProject();return}if(view==='reports'){renderReports();return}
+function render(){renderSimulationControl();renderBackgroundProgress();if(state)renderProjectPicker();if(!state||view==='builder')return;history.replaceState(null,'',view==='campaigns'?(selectedCampaign?campaignHash(selectedCampaign):campaignListFilter==='review'?'#campaigns/review':'#campaigns'):view==='contacts'&&contactIdFromHash(location.hash)?location.hash:'#'+(leadWorkspaceRoutes[view]||view));document.querySelectorAll('aside [data-view]').forEach(b=>b.classList.toggle('selected',b.dataset.view===(view==='prospecting'?'dashboard':['campaign-calendar','campaign-actions'].includes(view)?'campaigns':view)));$('#breadcrumb').textContent='Przestrzeń robocza / '+({dashboard:'Dashboard',reports:'Raporty',administration:'Administracja',project:'Projekt',companies:'Firmy',contacts:'Kontakty',campaigns:'Kampanie','campaign-actions':'Kolejka działań','campaign-calendar':'Kalendarz kampanii',inbox:'Odpowiedzi',settings:'Integracje',signals:'Sygnały sprzedażowe'}[view]);const el=$('#content');if(view==='lead-discover'){$('#breadcrumb').textContent='Przestrze\u0144 robocza / Discover';renderLeadDiscoverPage();return}if(leadWorkspaceRoutes[view]){renderLeadWorkspace();return}if(view==='companies'){void renderCompanies();return}if(view==='library'){renderLibrary();return}if(view==='project'){renderSellerProject();return}if(view==='reports'){renderReports();return}
 if(view==='dashboard'){renderDashboard();return}
 if(view==='contacts'){renderContactsView()}
 if(view==='campaign-calendar'){renderCampaignCalendar();return}
 if(view==='campaign-actions'){renderCampaignActions();return}
-if(view==='campaigns'){if(selectedCampaign){renderCampaign();return}el.innerHTML=renderTop('Kampanie','Od pierwszego kontaktu do następnej rozmowy.',`<div class="actions"><button type="button" class="secondary" data-view="campaign-actions">Kolejka działań</button><button type="button" class="secondary" data-open-campaign-calendar>Kalendarz</button><button class="primary" data-action="new-campaign">+ Nowa kampania</button></div>`)+`<section class="panel">${campaignTable()}</section>`}
+if(view==='campaigns'){
+ if(selectedCampaign){renderCampaign();return}
+ const review=campaignListFilter==='review';
+ const filterButton=review?'<button type="button" class="secondary" data-view="campaigns">Wszystkie kampanie</button>':'';
+ el.innerHTML=renderTop(review?'Kampanie do sprawdzenia':'Kampanie','Od pierwszego kontaktu do następnej rozmowy.',`<div class="actions">${filterButton}<button type="button" class="secondary" data-view="campaign-actions">Kolejka działań</button><button type="button" class="secondary" data-open-campaign-calendar>Kalendarz</button><button class="primary" data-action="new-campaign">+ Nowa kampania</button></div>`)+`<section class="panel">${campaignTable({review})}</section>`;
+ syncLanguages();
+}
 if(view==='inbox'){renderInbox()}
 if(view==='administration'){renderAdministration()}
 if(view==='settings'){renderSettings()}}
@@ -219,7 +267,7 @@ function renderDashboard(){
  const overview=dashboard.querySelector('#dashboard-overview');
  const charts=overview.querySelector('.dashboard-charts')||document.createElement('div');
  const sent=state.messages.filter(m=>m.status==='sent').length;
- overview.innerHTML=dashboardActionsPanel()+`<div class="stats">${[['Kontakty',state.totals.contacts,'Twoja baza potencjalnych klientów'],['Aktywne kampanie',state.campaigns.filter(c=>c.status==='active').length,'Sekwencje pracujące dla Ciebie'],['Wysłane wiadomości',sent,'Oznaczone jako wysłane'],['Odpowiedzi',state.replies.length,'Rozmowy wykryte przez IMAP']].map(([l,n,t])=>`<div class="stat"><p>${l}</p><strong>${n}</strong><small>${t}</small></div>`).join('')}</div><div class="grid"><section class="panel"><div class="panel-head"><h2>Twoje kampanie</h2><button class="link" data-view="campaigns">Zobacz wszystkie →</button></div>${campaignTable()}</section><section class="panel"><h2>Ostatnia aktywność</h2>${state.events.slice(0,7).map(e=>`<div class="activity">${esc(e.detail)}<small>${date(e.created)}</small></div>`).join('')||empty('Czysta karta','Tutaj pojawią się zdarzenia z Twoich kampanii.')}<button class="link" data-view="settings">Sprawdź integracje →</button></section></div>`;
+ overview.innerHTML=dashboardActionsPanel()+`<div class="stats">${[['Kontakty',state.totals.contacts,'Twoja baza potencjalnych klientów'],['Aktywne kampanie',state.campaigns.filter(c=>c.status==='active').length,'Sekwencje pracujące dla Ciebie'],['Wysłane wiadomości',sent,'Oznaczone jako wysłane'],['Odpowiedzi',state.replies.length,'Rozmowy wykryte przez IMAP']].map(([l,n,t])=>`<div class="stat"><p>${l}</p><strong>${n}</strong><small>${t}</small></div>`).join('')}</div><div class="grid"><section class="panel"><div class="panel-head"><h2>Twoje kampanie</h2><button class="link" data-view="campaigns">Zobacz wszystkie →</button></div>${campaignTable({dashboard:true})}</section><section class="panel"><h2>Ostatnia aktywność</h2>${state.events.slice(0,7).map(e=>`<div class="activity">${esc(e.detail)}<small>${date(e.created)}</small></div>`).join('')||empty('Czysta karta','Tutaj pojawią się zdarzenia z Twoich kampanii.')}<button class="link" data-view="settings">Sprawdź integracje →</button></section></div>`;
  const stats=overview.querySelector('.stats');
  stats.classList.add('dashboard-stats');
  stats.children[0].insertAdjacentHTML('afterend',projectCoverageTile());
@@ -266,11 +314,12 @@ function addStep(channel='email'){
  $('#steps').insertAdjacentHTML('beforeend',`<div class="step"><h3>Krok ${n+1}</h3>
   <label>Kanał kroku<select name="step_channel">${Object.entries(sequenceChannels).map(([key,definition])=>`<option value="${key}" ${key===channel?'selected':''}>${definition.label}</option>`).join('')}</select></label>
   <label>Dzień kroku<input name="delay" type="number" min="0" max="365" value="${n*3}" required></label>
+  <label>Nazwa bloczka<input data-step-title maxlength="120" placeholder="Opcjonalnie"></label>
   <label><span data-step-subject-label>Temat</span><input name="subject" value="${esc(subject)}" required></label>
   <label><span data-step-body-label>Treść</span><textarea name="body" required>${esc(body)}</textarea></label></div>`);
 }
 async function run(button,fn){if(button)button.disabled=true;try{await fn()}catch(e){toast(e.message)}finally{if(button)button.disabled=false}}
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.classList.contains('close'))return $('#modal').close();if(b.dataset.view){view=b.dataset.view;selectedCampaign=null;render();return}const a=b.dataset.action,id=Number(b.dataset.id);if(!a)return;run(b,async()=>{if(a==='new-contact'){showManualContactForm()}if(a==='import'){modal(`<h2>Import kontaktów</h2><p>CSV z nagłówkami: <code>name,email,company,role,notes,tags</code>. Wymagana jest kolumna email; duplikaty są pomijane. Maksymalnie 2 MB.</p>${contactTagsControl()}<label>Plik CSV</label><input id="csv-file" type="file" accept=".csv,text/csv"><p class="hint">Obsługiwany separator: przecinek lub średnik. W razie błędnego adresu cały import jest wycofywany.</p><button class="primary" data-action="upload-csv">Importuj kontakty</button>`)}if(a==='upload-csv'){const file=$('#csv-file').files[0];if(!file)throw Error('Wybierz plik CSV');await api('import',{csv:await file.text(),tags:$('#contact-tags').value});$('#modal').close();await refresh();toast('Import zakończony')}if(a==='delete-campaign')confirmCampaignDelete(id);if(a==='new-campaign')showNewCampaignDialog();if(a==='edit-campaign')await editCampaign(id);if(a==='add-step')addStep();if(a==='campaign'){selectedCampaign=id;view='campaigns';render()}if(a==='back'){selectedCampaign=null;render()}if(a==='prepare')await prepareCampaignMessages(id);if(a==='campaign-status'){if(b.dataset.status==='active'&&!monitoringSimulation){await showCampaignPreflight(id);return}await api('campaign/status',{id,status:b.dataset.status});await refresh();toast(b.dataset.status==='active'?'Kampania uruchomiona':'Kampania wstrzymana')}if(a==='contact-group')contactGroupForm(id);if(a==='sync'){await api('sync',{});await refresh();toast('Poczta zsynchronizowana')}if(a==='message'){const m=findCampaignMessage(id);if(!m)throw Error('Nie znaleziono wiadomości.');const editable=m.status==='queued'&&state.campaigns.find(c=>c.id===m.campaign_id)?.status!=='active';modal(`<h2>Wiadomość · krok ${m.position+1}</h2><form id="message-form"><label>Temat</label><input name="subject" value="${esc(m.subject)}" ${editable?'':'readonly'}><label>Treść</label><textarea name="body" rows="12" ${editable?'':'readonly'}>${esc(m.body)}</textarea>${editable?'<button class="primary">Zapisz zmiany</button>':'<p class="hint">Aby edytować oczekującą wiadomość, wstrzymaj kampanię.</p>'}</form>`);$('#message-form').onsubmit=async e=>{e.preventDefault();await run(e.submitter,async()=>{await api('message',{id,...Object.fromEntries(new FormData(e.target))});$('#modal').close();await refresh();toast('Zapisano wiadomość')})}}})});
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.classList.contains('close'))return $('#modal').close();if(b.dataset.view){view=b.dataset.view;campaignListFilter=b.dataset.campaignFilter==='review'?'review':'all';selectedCampaign=null;render();return}const a=b.dataset.action,id=Number(b.dataset.id);if(!a)return;run(b,async()=>{if(a==='new-contact'){showManualContactForm()}if(a==='import'){modal(`<h2>Import kontaktów</h2><p>CSV z nagłówkami: <code>name,email,company,role,notes,tags</code>. Wymagana jest kolumna email; duplikaty są pomijane. Maksymalnie 2 MB.</p>${contactTagsControl()}<label>Plik CSV</label><input id="csv-file" type="file" accept=".csv,text/csv"><p class="hint">Obsługiwany separator: przecinek lub średnik. W razie błędnego adresu cały import jest wycofywany.</p><button class="primary" data-action="upload-csv">Importuj kontakty</button>`)}if(a==='upload-csv'){const file=$('#csv-file').files[0];if(!file)throw Error('Wybierz plik CSV');await api('import',{csv:await file.text(),tags:$('#contact-tags').value});$('#modal').close();await refresh();toast('Import zakończony')}if(a==='delete-campaign')confirmCampaignDelete(id);if(a==='new-campaign')showNewCampaignDialog();if(a==='edit-campaign')await editCampaign(id);if(a==='add-step')addStep();if(a==='campaign'){selectedCampaign=id;view='campaigns';render()}if(a==='back'){selectedCampaign=null;render()}if(a==='prepare')await prepareCampaignMessages(id);if(a==='campaign-status'){if(b.dataset.status==='active'&&!monitoringSimulation){await showCampaignPreflight(id);return}await api('campaign/status',{id,status:b.dataset.status});await refresh();toast(b.dataset.status==='active'?'Kampania uruchomiona':'Kampania wstrzymana')}if(a==='contact-group')contactGroupForm(id);if(a==='sync'){await api('sync',{});await refresh();toast('Poczta zsynchronizowana')}if(a==='message'){const m=findCampaignMessage(id);if(!m)throw Error('Nie znaleziono wiadomości.');const editable=m.status==='queued'&&state.campaigns.find(c=>c.id===m.campaign_id)?.status!=='active';modal(`<h2>Wiadomość · krok ${m.position+1}</h2><form id="message-form"><label>Temat</label><input name="subject" value="${esc(m.subject)}" ${editable?'':'readonly'}><label>Treść</label><textarea name="body" rows="12" ${editable?'':'readonly'}>${esc(m.body)}</textarea>${editable?'<button class="primary">Zapisz zmiany</button>':'<p class="hint">Aby edytować oczekującą wiadomość, wstrzymaj kampanię.</p>'}</form>`);$('#message-form').onsubmit=async e=>{e.preventDefault();await run(e.submitter,async()=>{await api('message',{id,...Object.fromEntries(new FormData(e.target))});$('#modal').close();await refresh();if(view==='builder'&&Number($('#campaign-messages[data-builder-review]')?.dataset.campaignId)===m.campaign_id)await loadCampaignMessages(m.campaign_id);toast('Zapisano wiadomość')})}}})});
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const a=b.dataset.action;if(a==='research')run(b,async()=>{const url=$('#company-url').value;if(!url)throw Error('Podaj adres strony firmy');$('#research-status').textContent='Pobieram kontekst firmy…';const result=await api('research',{url});$('#campaign-form [name=offer]').value=result.offer;$('#campaign-form [name=audience]').value=result.audience;$('#research-status').textContent=`Źródło: ${result.source}. ${result.ai?'Opis i grupa klientów zaproponowane przez AI — sprawdź je.':'Pobrano opis ze strony. Uzupełnij ofertę i grupę klientów; AI nie jest podłączone.'}`});if(a==='connect-gmail'){modal(`<h2>Podłącz Gmail / Google Workspace</h2><p>Sprawdzimy logowanie do wysyłki i odczytu odpowiedzi. Nie wyślemy wiadomości testowej.</p><form id="gmail-form"><label>Adres email</label><input name="email" type="email" autocomplete="username" required placeholder="ty@twoja-firma.pl"><label>Hasło aplikacji Google</label><input name="password" type="password" autocomplete="new-password" required placeholder="16 liter hasła aplikacji"><p class="hint">Użyj hasła aplikacji, nie zwykłego hasła do konta Google. <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">Utwórz hasło aplikacji ↗</a>. Dostępność zależy od ustawień konta i administratora Workspace. <a href="https://support.google.com/a/answer/176600" target="_blank" rel="noopener">Instrukcja Google</a>.</p><p class="hint">Dane zostaną zapisane w lokalnym pliku .env, pomijanym przez Git. Dostęp do pliku powinien mieć tylko właściciel tego komputera.</p><button class="primary">Sprawdź i podłącz</button></form>`);$('#gmail-form').onsubmit=async e=>{e.preventDefault();await run(e.submitter,async()=>{await api('integrations/gmail',Object.fromEntries(new FormData(e.target)));e.target.reset();$('#modal').close();$('#modal-content').innerHTML='';await refresh();toast('Gmail podłączony. Logowanie SMTP i IMAP działa.')})}}});
 function renderSettings(){
   const i=state.integrations;
@@ -509,7 +558,7 @@ function campaignIdFromHash(hash){
  return Number.isSafeInteger(id)?id:null;
 }
 function viewFromHash(hash) {
- if(campaignIdFromHash(hash))return 'campaigns';
+ if(campaignIdFromHash(hash)||hash==='#campaigns/review')return 'campaigns';
  if(contactIdFromHash(hash))return 'contacts';
  const route = hash.slice(1);
  if(route==='prospecting/okazje')return 'lead-discover';

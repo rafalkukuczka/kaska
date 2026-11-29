@@ -179,7 +179,7 @@ function renderCampaignSequence(c,data){
  const signature=JSON.stringify([data.steps,data.conditions,c.offer,c.audience,c.audience_tags]);if(root.dataset.signature===signature)return;root.dataset.signature=signature;
  const rules=position=>data.conditions.filter(rule=>rule.before_step===position||(position===0&&rule.before_step===undefined));
  const conditionBlock=position=>rules(position).length?`<div class="campaign-sequence-condition"><strong>Warunek</strong>${rules(position).map(rule=>`<p><span>${esc(conditionFields[rule.field]||rule.field)}</span> · <span>${esc(conditionOps[rule.operator]||rule.operator)}</span> <span data-no-translate>${esc(rule.value)}</span></p>`).join('')}<small>Tak: następny krok · Nie: pomiń odbiorcę</small></div>`:'';
- root.innerHTML=`<h2>Sekwencja</h2><div class="campaign-sequence-timeline">${data.steps.map((step,index)=>`${conditionBlock(index)}<details class="campaign-sequence-step"><summary><span class="campaign-step-number">${index+1}</span><div><strong data-no-translate>${esc(step.subject)}</strong><small><span>${step.channel?esc(translateUiText(sequenceChannels[step.channel].action)):'Dzień wysyłki'}</span>: ${step.delay_days}</small></div></summary><p class="message" data-no-translate>${esc(step.body)}</p></details>`).join('')}${conditionBlock(data.steps.length)}</div><details class="campaign-offer"><summary>Oferta i odbiorcy</summary><p data-no-translate>${esc(c.offer)}</p><p data-no-translate>${esc(campaignAudience(c))}</p></details>`;
+ root.innerHTML=`<h2>Sekwencja</h2><div class="campaign-sequence-timeline">${data.steps.map((step,index)=>`${conditionBlock(index)}<details class="campaign-sequence-step"><summary><span class="campaign-step-number">${index+1}</span><div><strong data-no-translate>${esc(step.title||step.subject)}</strong><small><span>${step.channel?esc(translateUiText(sequenceChannels[step.channel].action)):'Dzień wysyłki'}</span>: ${step.delay_days}</small></div></summary><p class="message" data-no-translate>${esc(step.body)}</p></details>`).join('')}${conditionBlock(data.steps.length)}</div><details class="campaign-offer"><summary>Oferta i odbiorcy</summary><p data-no-translate>${esc(c.offer)}</p><p data-no-translate>${esc(campaignAudience(c))}</p></details>`;
 }
 function renderCampaignResults(data){
  const root=$('#campaign-results');if(!root)return;
@@ -646,6 +646,7 @@ async function loadCampaignWorkspace(id){
   if(token!==w.request||state.seller_project.id!==w.projectId||simulationEpoch!==w.epoch)return;
   w.data=data;w.page=data.page;
   if(w.awaitReview&&w.tab==='messages'&&campaignMessagePage(id).loaded&&!campaignMessagePage(id).loading){rememberCampaignReview(w);w.awaitReview=false}
+  return data;
  }catch(error){if(token===w.request&&error.name!=='AbortError')w.error=error.message}
  finally{if(token===w.request){w.loading=false;if(state.seller_project.id===w.projectId&&simulationEpoch===w.epoch)renderCampaignWorkspaceLive(id)}}
 }

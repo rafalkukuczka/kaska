@@ -24,6 +24,9 @@ def validate_steps(steps, channel):
         if not isinstance(step, dict):
             raise ValueError('Nieprawidłowy krok sekwencji')
         delay, subject, body = (step.get(key) for key in ('delay_days', 'subject', 'body'))
+        title = step.get('title', '')
+        if not isinstance(title, str) or len(title.strip()) > 120 or '\n' in title or '\r' in title:
+            raise ValueError('Nazwa bloczka może mieć do 120 znaków i mieścić się w jednym wierszu.')
         if isinstance(delay, str) and delay.strip().isascii() and delay.strip().isdecimal():
             delay = int(delay)
         step_channel = step.get('channel') if channel == 'mixed' else None
@@ -34,7 +37,7 @@ def validate_steps(steps, channel):
         if (not isinstance(subject, str) or not subject.strip() or '\n' in subject or '\r' in subject or
                 not isinstance(body, str) or (step_channel != 'phone' and not body.strip())):
             raise ValueError('Uzupełnij nazwę i treść każdego kroku')
-        validated.append(dict(position=position, delay_days=delay, subject=subject, body=body, channel=step_channel))
+        validated.append(dict(position=position, delay_days=delay, subject=subject, body=body, channel=step_channel, title=title.strip()))
         previous = delay
     return validated
 
@@ -50,12 +53,14 @@ def requires_manual_scenarios(channel, steps):
 
 
 def save_steps(c, campaign_id, steps):
-    c.executemany('INSERT INTO steps(campaign_id,position,delay_days,subject,body,channel) VALUES(?,?,?,?,?,?)',
-                  [(campaign_id, step['position'], step['delay_days'], step['subject'], step['body'], step['channel'])
+    c.executemany('INSERT INTO steps(campaign_id,position,delay_days,subject,body,channel,title) VALUES(?,?,?,?,?,?,?)',
+                  [(campaign_id, step['position'], step['delay_days'], step['subject'], step['body'], step['channel'], step['title'])
                    for step in steps])
 
 
 def init_schema(c):
+    if 'title' not in {row[1] for row in c.execute('PRAGMA table_info(steps)')}:
+        c.execute("ALTER TABLE steps ADD COLUMN title TEXT NOT NULL DEFAULT ''")
     columns = {row[1] for row in c.execute('PRAGMA table_info(campaigns)')}
     if 'revision' not in columns:
         c.execute('ALTER TABLE campaigns ADD COLUMN revision INTEGER NOT NULL DEFAULT 1')
@@ -251,8 +256,8 @@ def clone(db, item, *, restart=False):
         now = time.time()
         copy_id = c.execute(f"""INSERT INTO campaigns(name,status,created,{columns})
             SELECT ?,'draft',?,{columns} FROM campaigns WHERE id=?""",(name,now,campaign_id)).lastrowid
-        c.execute("""INSERT INTO steps(campaign_id,position,delay_days,subject,body,phone_time_variant,channel)
-            SELECT ?,position,delay_days,subject,body,phone_time_variant,channel FROM steps WHERE campaign_id=? ORDER BY position""",(copy_id,campaign_id))
+        c.execute("""INSERT INTO steps(campaign_id,position,delay_days,subject,body,phone_time_variant,channel,title)
+            SELECT ?,position,delay_days,subject,body,phone_time_variant,channel,title FROM steps WHERE campaign_id=? ORDER BY position""",(copy_id,campaign_id))
         if source['channel']=='phone':
             c.execute("""INSERT INTO phone_campaign_flows(campaign_id,definition)
                 SELECT ?,definition FROM phone_campaign_flows WHERE campaign_id=? ORDER BY id DESC LIMIT 1""",
@@ -309,6 +314,9 @@ def save(db,library,mail_lock,ai_copy,item):
         if type(item.get('revision'))!=int or item['revision']!=current['revision']:raise ValueError('Kampania została zmieniona w innym oknie. Otwórz edycję ponownie.')
         for contact_id in item.get('contact_ids',[]):project_scope.require_contact(c,contact_id,current['project_id'])
         old_steps={row['position']:dict(row) for row in c.execute('SELECT * FROM steps WHERE campaign_id=?',(item['id'],))}
+        for step, submitted in zip(validated, item['steps']):
+            if 'title' not in submitted and step['position'] in old_steps:
+                step['title'] = old_steps[step['position']]['title']
         protected=c.execute("SELECT MAX(position) FROM messages WHERE campaign_id=? AND (sent_at IS NOT NULL OR status IN ('sent','sending','uncertain','skipped'))",(item['id'],)).fetchone()[0]
         if protected is not None:
             for position in range(protected+1):
@@ -343,7 +351,7 @@ def save(db,library,mail_lock,ai_copy,item):
                             'pain_points','value_props','proof_points','conditions','audience_mode','contact_ids',
                             'target_group','audience_tags','tag_match','channel')
             steps_changed = len(validated)!=len(old_steps) or any(
-                any(value!=old_steps.get(step['position'],{}).get(key) for key,value in step.items())
+                any(step[key]!=old_steps.get(step['position'],{}).get(key) for key in ('delay_days','subject','body','channel'))
                 for step in validated)
             if steps_changed or material_changed or any(updated[key]!=current[key] for key in draft_fields):
                 c.execute("""DELETE FROM messages WHERE campaign_id=? AND sent_at IS NULL

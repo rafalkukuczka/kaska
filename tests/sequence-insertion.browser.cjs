@@ -71,6 +71,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   assert.equal(await page.locator('.sequence-wait').count(),index+1);
   assert.deepEqual(await page.evaluate(()=>builderData().steps.slice(-2).map(step=>step.channel)),['linkedin','phone']);
   await page.locator('[data-flow-step][data-channel=phone]').click();
+  await page.locator('#steps .step').last().getByLabel('Nazwa bloczka').fill('Rozmowa po wiadomości');
+  await page.locator('[data-flow-step][data-channel=phone]').getByText('Rozmowa po wiadomości',{exact:true}).waitFor();
   await page.locator('[data-builder=phone-script]').click();
   await page.locator('[data-phone-script-outline]').click();
   assert.match(await page.locator('#builder-phone-script').inputValue(),/Powitanie[\s\S]+Następny krok/);
@@ -92,6 +94,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    return saved.steps.slice(-2);
   });
   assert.deepEqual(savedSteps.map(step=>step.channel),['linkedin','phone']);
+  assert.equal(savedSteps[1].title,'Rozmowa po wiadomości');
   assert.equal(savedSteps[1].body,'Dzień dobry, {{name}}');
   const manualId=await page.evaluate(async()=>{
    const {id}=await api('campaigns',{

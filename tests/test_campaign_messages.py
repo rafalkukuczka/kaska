@@ -95,6 +95,26 @@ class MessageTests(unittest.TestCase):
             mail = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
         self.assertEqual(str(mail['To']),first['email'])
 
+    def test_channel_filter_counts_matches_before_pagination_and_keeps_call_queue_separate(self):
+        with app.db() as c:
+            c.execute("UPDATE campaigns SET channel='mixed',status='paused' WHERE id=1")
+            c.execute("UPDATE steps SET channel=CASE position WHEN 0 THEN 'email' ELSE 'phone' END WHERE campaign_id=1")
+            for index in range(10):
+                email=f'person{index}@example.com'
+                app.add_contact(c,{'name':f'Person {index}','email':email})
+                contact_id=c.execute('SELECT id FROM contacts WHERE email=?',(email,)).fetchone()[0]
+                c.execute("""INSERT INTO messages(campaign_id,contact_id,position,subject,body,due)
+                             VALUES(1,?,0,'Email','Body',?)""",(contact_id,index))
+            c.execute("""INSERT INTO messages(campaign_id,contact_id,position,subject,body,due)
+                         VALUES(1,1,1,'Call','Body',12)""")
+        result=campaign_messages.page(app.db,1,2,10,channel='phone')
+        self.assertEqual(result['channels'],['email','phone'])
+        self.assertEqual((result['total'],result['page']),(1,1))
+        self.assertEqual([message['delivery_channel'] for message in result['messages']],['phone'])
+        self.assertEqual(campaign_messages.page(app.db,1,calls_only=True)['total'],0)
+        with self.assertRaises(ValueError):
+            campaign_messages.page(app.db,1,channel='mixed')
+
     def test_removal_cancels_followups_and_keeps_delivery_history(self):
         app.prepare(1)
         with app.db() as c:ids=[row[0] for row in c.execute('SELECT id FROM messages ORDER BY position')]

@@ -92,7 +92,7 @@ function openCampaignBuilder(editing=null){
   document.querySelectorAll('nav [data-view]').forEach(b=>b.classList.toggle('selected',b.dataset.view==='campaigns'));
   $('#breadcrumb').textContent='Przestrzeń robocza / Kreator kampanii';
   const contacts=builderContacts().filter(c=>!c.simulated&&(c.status==='active'||builderEditing?.selected_contacts?.some(selected=>selected.id===c.id)));
-  $('#content').innerHTML=`<div class="builder-top"><button class="secondary" data-builder="exit">← Kampanie</button><div><span class="section-label">NOWA KAMPANIA</span><strong id="builder-campaign-title">Nowa kampania</strong></div><div class="builder-progress">${builderStages.map((s,i)=>`<button data-builder-step="${i}" ${i===0?'aria-current="step"':''}><span class="tab-step-number" aria-hidden="true">${i+1}</span>${s}</button>`).join('')}</div><div class="builder-header-actions"><button class="secondary" data-builder="save-draft">Zapisz szkic</button><button class="primary" data-builder="header-next">Zapisz i przejdź dalej</button><button type="button" class="primary" data-builder="launch" hidden>Uruchom kampanię</button></div></div>
+  $('#content').innerHTML=`<div class="builder-top"><button class="secondary" data-builder="exit">← Kampanie</button><div><span class="section-label">NOWA KAMPANIA</span><strong id="builder-campaign-title">Nowa kampania</strong></div><div class="builder-progress">${builderStages.map((s,i)=>`<button data-builder-step="${i}" ${i===0?'aria-current="step"':''}><span class="tab-step-number" aria-hidden="true">${i+1}</span>${s}</button>`).join('')}</div><div class="builder-header-actions"><button class="secondary" data-builder="save-draft">Zapisz szkic</button><button class="primary" data-builder="header-next">Zapisz i przejdź dalej</button><button type="button" class="secondary" data-builder="review" hidden>Sprawdź wiadomości</button><button type="button" class="primary" data-builder="launch" hidden>Uruchom kampanię</button></div></div>
   <p id="builder-submit-error" class="error" role="alert" hidden></p>
   <p id="builder-save-status" class="notice" role="status" hidden><span>Zapisano kampanię.</span> <a class="link">Otwórz kampanię</a></p>
   <div class="builder-layout"><section class="builder-assistant"><div class="assistant-mini-toolbar"><span>↶</span><strong>Kaśka</strong><span>✧</span></div><div class="assistant-art"><img src="/assets/kaska.png" alt="Kaśka — ruda asystentka w okrągłych okularach" width="600" height="400"></div><div class="assistant-intro"><img src="/assets/kaska.png" alt="" width="32" height="32"><p>Cześć, jestem Kaśka.<br>Jak mogę Ci dziś pomóc w tworzeniu kampanii?</p></div><p id="builder-help">Zacznij od osób, z którymi chcesz porozmawiać. Możesz wybrać kontakty albo użyć sygnałów sprzedażowych.</p><div class="assistant-shortcuts"><button type="button" data-builder="website-shortcut">Stw\u00f3rz ofert\u0119 z naszej strony</button><button type="button" data-builder="materials-shortcut">Zbuduj ofert\u0119 z historii sukcesu</button></div><div class="assistant-note">Twoja kampania, krok po kroku.<br>Wiadomości sprawdzisz przed wysyłką.</div></section>
@@ -101,7 +101,7 @@ function openCampaignBuilder(editing=null){
     <section data-stage="0"><span class="section-label">01 / ODBIORCY</span><h1>Z kim chcesz porozmawiać?</h1><p class="muted">Oferta i grupa docelowa są ustalane osobno dla każdej kampanii.</p><label for="build-name">Nazwa kampanii</label><input id="build-name" name="name" required placeholder="np. Wprowadzenie nowej usługi"><label for="build-audience">Opis grupy docelowej</label><input id="build-audience" name="audience" placeholder="Stanowiska, firmy, potrzeby…"><label for="build-mode">Sposób doboru odbiorców</label><select id="build-mode" name="audience_mode"><option value="tags" ${(state.contact_tags||[]).length?'selected':''}>Według tagów</option><option value="all" ${!(state.contact_tags||[]).length?'selected':''}>Wszystkie aktywne kontakty w bazie</option><option value="selected">Wybrane kontakty</option></select><p id="builder-recipient-hint" class="builder-recipient-count" role="status"><span>Kontakty do obsłużenia:</span> <strong data-recipient-count>0</strong></p><div id="builder-target-tags" hidden><fieldset class="campaign-tag-picker"><legend>Tagi odbiorców</legend>${(state.contact_tags||[]).map(tag=>`<label class="check"><input type="checkbox" name="audience_tags" value="${esc(tag)}"><span data-no-translate>${esc(tag)}</span></label>`).join('')||'<p class="hint">Najpierw dodaj tagi do kontaktów.</p>'}</fieldset><label for="build-tag-match">Sposób dopasowania tagów</label><select id="build-tag-match" name="tag_match"><option value="any">Dowolny z wybranych tagów (LUB)</option><option value="all">Wszystkie wybrane tagi (I)</option></select><p class="hint">Kontakt bierze udział w kampanii tylko raz, nawet gdy pasuje do kilku tagów.</p></div><div id="builder-recipients" class="recipient-picker" hidden>${contacts.map(c=>`<label class="check"><input type="checkbox" name="contact_ids" value="${c.id}"><span><strong>${esc(c.name)}</strong><small>${esc(c.company)} · ${esc(c.email)}</small></span></label>`).join('')||'<p class="hint">Najpierw dodaj kontakty w zakładce Kontakty.</p>'}</div></section>
     <section data-stage="1" hidden><span class="section-label">02 / OFERTA</span><h1>Co wyróżnia Twoją ofertę?</h1><p class="muted">Zaimportuj ofertę projektu lub przygotuj własną ofertę dla tej kampanii.</p><label for="company-url">Strona firmy, w imieniu której piszesz</label><input id="company-url" name="website" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="firma.pl"><div class="actions builder-small-actions"><button type="button" class="secondary" data-builder="discover">↗ Pobierz ofertę i materiały</button></div><p id="research-status" class="hint">Brak domyślnej firmy. Każda domena ma oddzielną bibliotekę materiałów.</p>${offerSourceControls(true)}<label for="build-offer">Co oferujesz i jaką korzyść daje to klientowi?</label><textarea id="build-offer" name="offer" rows="5" required placeholder="Opisz konkretny produkt lub usługę."></textarea>${refineControls('offer')}${sellingPointsSection('builder')}<label for="build-cta">Wezwanie do działania</label><input id="build-cta" name="cta" placeholder="np. Umów rozmowę"><label for="build-cta-url">Link do następnego kroku (opcjonalnie)</label><input id="build-cta-url" name="cta_url" type="url" placeholder="https://twoja-firma.pl/kontakt"><label for="build-material-mode">Materiał dla odbiorcy</label><select id="build-material-mode" name="material_mode"><option value="none">Bez dodatkowego materiału</option><option value="auto">Dobierz ze strony według kontekstu odbiorcy</option><option value="manual">Wybiorę artykuł lub case study</option><option value="document" disabled>Wyślę dokument jako załącznik</option></select><input type="hidden" name="attachment_ref"><div id="builder-material-list"></div><div id="builder-attachment-upload" hidden><label for="builder-attachment-file">Dodaj plik jako załącznik</label><input type="file" id="builder-attachment-file" accept=".pdf,.docx,.txt,.md" aria-describedby="builder-attachment-hint builder-attachment-status"><p class="hint" id="builder-attachment-hint">PDF, DOCX, TXT lub MD. Maksymalnie 6 MB na plik.</p><p class="hint" id="builder-attachment-status" role="status"></p></div><p class="hint" id="builder-attachment-channel-hint" hidden>Załączniki są dostępne dla kampanii e-mail.</p><p class="hint">Automatyczny dobór korzysta z podobieństwa słów w stanowisku, notatkach, grupie docelowej. Bez dopasowania nie dodaje linku. Wybór ręczny dołącza jeden z wybranych materiałów.</p><label for="build-email-length">Długość e-maila</label><select id="build-email-length" name="email_length" aria-describedby="build-email-length-hint"><option value="short">Krótki</option><option value="long">Długi</option><option value="concise">Zwięzły (3 zdania)</option></select><p id="build-email-length-hint" class="hint">Ustawienie dotyczy treści przygotowywanej przez AI. Podpis, linki i własne uwagi są dodawane osobno.</p><label for="build-message-end-note">Uwagi na końcu wiadomości (opcjonalnie)</label><textarea id="build-message-end-note" name="message_end_note" rows="3" maxlength="2000" aria-describedby="build-message-end-note-hint"></textarea><p id="build-message-end-note-hint" class="hint">Wpisany tekst pojawi się na końcu treści każdej wiadomości w kampanii.</p></section>
     <section data-stage="2" hidden><span class="section-label">03 / SEKWENCJA</span><h1>Zaplanuj kolejne kontakty.</h1><p class="muted">Wybierz kanał dla każdego bloczka. W jednej sekwencji możesz połączyć e-mail, LinkedIn i telefon.</p><div id="sequence-map" class="sequence-map"></div><div class="flow-start">○ Aktywny odbiorca</div><div id="steps"></div><div class="actions" data-sequence-list-add>${Object.entries(sequenceChannels).map(([key,definition])=>`<button type="button" class="secondary" data-builder="add-step" data-step-type="${key}">+ ${definition.label}</button>`).join('')}</div><p class="hint">Różnica między dniami kroków wyznacza przerwę po wykonaniu poprzedniego kroku. Zmienne: {{name}}, {{company}}, {{offer}}, {{signal_title}}, {{material_title}}, {{material_url}}, {{cta}}.</p></section>
-    <section data-stage="3" hidden><span class="section-label">04 / USTAWIENIA</span><h1>Sprawdź, zanim ruszysz.</h1><p class="muted">Zapisz kampanię jako szkic, przygotuj wiadomości i sprawdź je przed wysyłką.</p><div id="builder-summary"></div><p class="hint">LinkedIn obsłużysz ręcznie w Outreach, a wynik telefonu zapiszesz w kolejce wiadomości kampanii.</p><div class="builder-checks"><p>✓ Zatrzymanie sekwencji po odpowiedzi i rezygnacji</p><p>✓ Sprawdzenie wiadomości przed wysyłką</p></div><button class="primary" type="submit">Zapisz szkic kampanii</button></section>
+    <section data-stage="3" hidden><span class="section-label">04 / USTAWIENIA</span><h1>Sprawdź, zanim ruszysz.</h1><p class="muted">Zapisz kampanię jako szkic, przygotuj wiadomości i sprawdź je przed wysyłką.</p><div id="builder-summary"></div><p class="hint">LinkedIn obsłużysz ręcznie w Outreach, a wynik telefonu zapiszesz w kolejce wiadomości kampanii.</p><div class="builder-checks"><p>✓ Zatrzymanie sekwencji po odpowiedzi i rezygnacji</p><p>✓ Sprawdzenie wiadomości przed wysyłką</p></div><button class="primary" type="submit">Zapisz szkic kampanii</button><section class="panel builder-message-review" id="campaign-messages" data-builder-review tabindex="-1" hidden></section></section>
     <div class="builder-footer"><button type="button" class="secondary" data-builder="prev">Wstecz</button><span id="builder-stage-count">Krok 1 z 4</span><button type="button" class="primary" data-builder="next">Zapisz i przejdź dalej →</button></div>
   </form></div>`;
   mountManualInteractionBuilder();
@@ -109,7 +109,10 @@ function openCampaignBuilder(editing=null){
   addStep();decorateBuilderSteps();
   if(editing){const c=editing.campaign;restoreBuilder({...c,steps:editing.steps,contact_ids:JSON.parse(c.contact_ids),material_ids:JSON.parse(c.material_ids),audience_tags:JSON.parse(c.audience_tags),conditions:JSON.parse(c.conditions)});showBuilderEditing()}
   try{const draft=JSON.parse(localStorage.getItem(builderDraftKey())||'null');if(draft&&(!editing||draft.revision===editing.campaign.revision))restoreBuilder(draft)}catch{}
-  $('#campaign-form').oninput=()=>{persistBuilder();updateRecipientHint();renderSequenceMap();$('#builder-campaign-title').textContent=$('#build-name').value||'Nowa kampania'};
+  $('#campaign-form').oninput=event=>{
+   if(event.target.closest('[data-builder-review]'))return;
+   persistBuilder();updateRecipientHint();renderSequenceMap();$('#builder-campaign-title').textContent=$('#build-name').value||'Nowa kampania';
+  };
   $('#campaign-form').addEventListener('focusin',e=>{const row=e.target.closest('#steps .step');if(row){builderSelectedStep=[...document.querySelectorAll('#steps .step')].indexOf(row);renderSequenceMap()}});
   $('#build-mode').onchange=()=>{updateRecipientHint();persistBuilder()};
   $('#builder-target-tags').onchange=()=>{updateRecipientHint();persistBuilder()};
@@ -135,7 +138,8 @@ function openCampaignBuilder(editing=null){
   bindTextRefinement(form.elements.offer,()=>form.elements.language.value,
    'Oferta dopracowana przez AI. Sprawdź ją przed przygotowaniem wiadomości.');
   const saveButton=$('[data-builder=save-draft]');
-  const launchButton=$('[data-builder=launch]');
+  const launchButton=$('[data-builder=launch]'),reviewButton=$('[data-builder=review]');
+  reviewButton.onclick=()=>void run(reviewButton,openBuilderMessageReview);
   const prepareButton=form.querySelector('button[type=submit]');
   const submitError=$('#builder-submit-error'),savedStatus=$('#builder-save-status'),savedLink=savedStatus.querySelector('a');
   const showError=message=>{submitError.textContent=message;submitError.hidden=false};
@@ -172,7 +176,7 @@ function openCampaignBuilder(editing=null){
    if(!validateBuilderSubmission(form,showError))return;
    saving=true;
    const headerButton=$('[data-builder=header-next]');
-   const buttons=[saveButton,prepareButton,headerButton,launchButton];
+   const buttons=[saveButton,prepareButton,headerButton,reviewButton,launchButton];
    buttons.forEach(button=>button.disabled=true);
    form.inert=true;
    run(null,async()=>{
@@ -184,17 +188,22 @@ function openCampaignBuilder(editing=null){
      if(edited&&monitoringSimulation){const runs=fetchedSimulation().deliveryRuns;if(runs?.[edited.id]){delete runs[edited.id];saveSimulationResults()}}
      if(!form.isConnected||view!=='builder')return;
      try{localStorage.removeItem(draftKey)}catch{}
+     const review=$('#campaign-messages');
+     review.hidden=true;
+     delete review.dataset.campaignId;
+     review.replaceChildren();
      if(edited){
       edited.revision=result.revision;
       edited.status=result.status;
       edited.channel=data.channel;
       builderEditing.has_queued_messages=result.has_queued_messages;
-      updateBuilderLaunchButton();
+      builderEditing.messagesPrepared=false;
      }else{
       builderEditing={campaign:{id:result.id,project_id:result.project_id,revision:result.revision,channel:data.channel},selected_contacts:[]};
       showBuilderEditing();
       renderBuilderMaterials();
      }
+     updateBuilderLaunchButton();
      savedLink.href=campaignHash(result.id);
      await refresh();
      if(!prepare){
@@ -208,11 +217,14 @@ function openCampaignBuilder(editing=null){
      catch(error){throw Error(translateUiText('Kampania została zapisana. Przygotowanie wiadomości:')+' '+error.message)}
      if(!form.isConnected||view!=='builder'||state.seller_project.id!==data.project_id)return;
      const workspace=campaignWorkspace(result.id);
-     workspace.tab='messages';
-     workspace.awaitReview=false;
      try{sessionStorage.removeItem(campaignReviewKey(workspace))}catch{}
-     builderEditing=null;view='campaigns';selectedCampaign=result.id;
      await refresh();
+     if(!form.isConnected||view!=='builder'||state.seller_project.id!==data.project_id)return;
+     builderEditing.messagesPrepared=true;
+     await openBuilderMessageReview({focus:false});
+     if(!form.isConnected||view!=='builder')return;
+     form.inert=false;
+     if(builderStep===3)focusBuilderMessageReview();
      toast(translateUiText('Wiadomości gotowe do sprawdzenia'));
     }catch(error){
      if(form.isConnected&&view==='builder'){
@@ -302,7 +314,7 @@ function builderData(){
  data.material_ids=[...f.querySelectorAll('[name=material_ids]:checked')].map(e=>Number(e.value));
  data.conditions=builderConditions;data.assistant_note=$('#assistant-step-note')?.value||'';
  if(builderEditing)data.revision=builderEditing.campaign.revision;
- data.steps=[...f.querySelectorAll('#steps .step')].map(s=>({channel:builderStepChannel(s),delay_days:Number(s.querySelector('[name=delay]').value),subject:s.querySelector('[name=subject]').value,body:s.querySelector('[name=body]').value}));
+ data.steps=[...f.querySelectorAll('#steps .step')].map(s=>({channel:builderStepChannel(s),delay_days:Number(s.querySelector('[name=delay]').value),title:s.querySelector('[data-step-title]').value.trim(),subject:s.querySelector('[name=subject]').value,body:s.querySelector('[name=body]').value}));
  const channels=new Set(data.steps.map(step=>step.channel));
  data.channel=builderEditing?.campaign.channel==='mixed'||channels.size>1||channels.has('phone')?'mixed':data.steps[0]?.channel||'email';
  return data;
@@ -313,7 +325,7 @@ function restoreBuilder(draft){
  const f=$('#campaign-form');if(draft.audience_mode==='group')draft={...draft,audience_mode:'tags',audience_tags:contactTags(draft.target_group)};for(const [key,value] of Object.entries(draft)){const el=f.elements[key];if(el&&typeof value==='string'&&'value'in el)el.value=value}
  for(const el of f.querySelectorAll('[name=audience_tags]'))el.checked=(draft.audience_tags||[]).includes(el.value);
  for(const el of f.querySelectorAll('[name=contact_ids]'))el.checked=(draft.contact_ids||[]).includes(Number(el.value));
- if(draft.steps?.length){$('#steps').innerHTML='';for(const step of draft.steps.slice(0,6)){addStep(step.channel||(['linkedin','manual'].includes(draft.channel)?draft.channel:'email'));const row=$('#steps').lastElementChild;row.querySelector('[name=delay]').value=step.delay_days;row.querySelector('[name=subject]').value=step.subject;row.querySelector('[name=body]').value=step.body}decorateBuilderSteps()}
+ if(draft.steps?.length){$('#steps').innerHTML='';for(const step of draft.steps.slice(0,6)){addStep(step.channel||(['linkedin','manual'].includes(draft.channel)?draft.channel:'email'));const row=$('#steps').lastElementChild;row.querySelector('[name=delay]').value=step.delay_days;row.querySelector('[data-step-title]').value=step.title||'';row.querySelector('[name=subject]').value=step.subject;row.querySelector('[name=body]').value=step.body}decorateBuilderSteps()}
  renderAssistantButtons();if($('#assistant-step-note'))$('#assistant-step-note').value=draft.assistant_note||'';
  restoreSellingPoints(f);
  renderBuilderMaterials(draft.material_ids||[]);
@@ -409,7 +421,7 @@ function decorateBuilderSteps(){
   if(channel!=='phone')scriptButton?.remove();
  });
  $('#campaign-form').syncManualChannel?.();
- if(builderEditing?.protected_position!==null&&builderEditing?.protected_position!==undefined)steps.forEach((step,index)=>{if(index<=builderEditing.protected_position){step.querySelectorAll('input,select,textarea,[data-builder=remove-step],[data-builder=phone-script]').forEach(input=>{if(!input.closest('.manual-interaction-editor'))input.disabled=true});step.dataset.sentStep='true'}});
+ if(builderEditing?.protected_position!==null&&builderEditing?.protected_position!==undefined)steps.forEach((step,index)=>{if(index<=builderEditing.protected_position){step.querySelectorAll('input:not([data-step-title]),select,textarea,[data-builder=remove-step],[data-builder=phone-script]').forEach(input=>{if(!input.closest('.manual-interaction-editor'))input.disabled=true});step.dataset.sentStep='true'}});
  renderSequenceMap();
 }
 async function previewBuilderStep(step){
@@ -513,8 +525,33 @@ function validateBuilderSubmission(form,showError){
  return false;
 }
 
+function focusBuilderMessageReview(){
+ const review=$('#campaign-messages[data-builder-review]');
+ review.focus({preventScroll:true});
+ review.scrollIntoView({block:'nearest'});
+}
+
+async function openBuilderMessageReview({focus=true}={}){
+ const editing=builderEditing,review=$('#campaign-messages[data-builder-review]');
+ if(!editing||!review)return;
+ const {id,project_id:projectId}=editing.campaign,epoch=simulationEpoch;
+ const page=campaignMessagePage(id);
+ Object.assign(page,{page:1,callsOnly:false,channel:'',loaded:false,total:0,messages:[]});
+ review.dataset.campaignId=String(id);
+ review.hidden=false;
+ const [summary]=await Promise.all([loadCampaignWorkspace(id),loadCampaignMessages(id)]);
+ if(!review.isConnected||builderEditing!==editing||epoch!==simulationEpoch||projectId!==state.seller_project.id)return;
+ if(summary){
+  editing.has_queued_messages=Boolean(summary.summary.counts.queued);
+  if(page.loaded&&builderStep===3)rememberCampaignReview(campaignWorkspace(id));
+ }
+ updateBuilderLaunchButton();
+ if(focus&&builderStep===3)focusBuilderMessageReview();
+}
+
 function updateBuilderLaunchButton(){
  const campaign=builderEditing?.campaign;
+ $('[data-builder=review]').hidden=builderStep!==3||!(builderEditing?.has_queued_messages||builderEditing?.messagesPrepared);
  const button=$('[data-builder=launch]');
  button.hidden=builderStep!==3||!builderEditing?.has_queued_messages||
   (campaign.status==='active'&&(monitoringSimulation||['email','mixed'].includes(campaign.channel)));
@@ -526,7 +563,7 @@ function showBuilderStage(stage){
  $('#builder-stage-count').textContent=`Krok ${builderStep+1} z 4`;document.querySelector('[data-builder=prev]').disabled=builderStep===0;document.querySelector('[data-builder=next]').hidden=builderStep===3;
  document.querySelector('[data-builder=header-next]').textContent=translateUiText(builderStep===3?'Przygotuj wiadomości':'Zapisz i przejdź dalej');
  updateBuilderLaunchButton();
- $('#builder-help').textContent=['Wybierz osoby, do których pasuje oferta. Każda kampania ma własną listę odbiorców.','Strona firmy może być źródłem oferty, argumentów i materiałów. Sprawdź pobraną treść przed wysyłką.','Otwórz podgląd w bloczku, aby sprawdzić wiadomość dla wybranego odbiorcy.','Zapisz kampanię lub przygotuj wiadomości. Gdy wiadomości są gotowe, możesz uruchomić kampanię z tego ekranu.'][builderStep];
+ $('#builder-help').textContent=['Wybierz osoby, do których pasuje oferta. Każda kampania ma własną listę odbiorców.','Strona firmy może być źródłem oferty, argumentów i materiałów. Sprawdź pobraną treść przed wysyłką.','Otwórz podgląd w bloczku, aby sprawdzić wiadomość dla wybranego odbiorcy.','Zapisz kampanię lub przygotuj wiadomości. Tutaj sprawdzisz przygotowane wiadomości i uruchomisz kampanię.'][builderStep];
  if(builderStep===3){const d=builderData();$('#builder-summary').innerHTML=`<dl class="builder-summary"><dt>Kampania</dt><dd>${esc(d.name)||'Brak nazwy'}</dd><dt>Strona nadawcy</dt><dd>${esc(d.website)||'Oferta wpisana ręcznie'}</dd><dt>Odbiorcy</dt><dd>${d.audience_mode==='tags'?esc(translateUiText('Tagi')+': '+d.audience_tags.join('; ')+' · '+translateUiText(d.tag_match==='all'?'Wszystkie wybrane tagi (I)':'Dowolny z wybranych tagów (LUB)')):d.audience_mode==='selected'?d.contact_ids.length+' wybranych kontaktów':'Wszystkie aktywne kontakty'}</dd><dt>Sekwencja</dt><dd>${d.steps.map(s=>esc(translateUiText(sequenceChannels[s.channel].label))+' · '+s.delay_days).join(' → ')}</dd><dt>Materiały</dt><dd>${{none:'Bez materiałów',auto:'Dobór według kontekstu',manual:'Ręczny wybór',document:esc($('#builder-attachment')?.selectedOptions[0]?.textContent||translateUiText('Dokument do wysłania'))}[d.material_mode]}</dd></dl>`}
 }
 

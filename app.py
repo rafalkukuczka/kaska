@@ -1052,7 +1052,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 with db() as c:project_scope.require_campaign(c,params.get('campaign_id',['0'])[0])
                 result=campaign_messages.page(db,params.get('campaign_id',['0'])[0],params.get('page',['1'])[0],params.get('page_size',['25'])[0],
-                                              calls_only=params.get('queue')==['phone'])
+                                              calls_only=params.get('queue')==['phone'],channel=params.get('channel',[None])[0])
                 for message in result['messages']:
                     if message['status']=='queued':message['body']=sender_placeholders(message['body'])
                 return self.respond(result)
@@ -1173,9 +1173,19 @@ class Handler(BaseHTTPRequestHandler):
                 result['contacts']=[dict(row) for row in c.execute("SELECT * FROM contacts WHERE contact_pool=? AND status!='deleted' ORDER BY id DESC LIMIT 2000",(pool,))]
                 result['contact_trash']=contact_removal.list_deleted(c, pool)
                 result['replies']=[dict(row) for row in c.execute('SELECT r.*,t.email,t.name AS contact_name FROM replies r JOIN contacts t ON t.id=r.contact_id WHERE t.contact_pool=? AND COALESCE(r.project_id,(SELECT MIN(id) FROM seller_projects WHERE deleted=0))=? ORDER BY r.id DESC LIMIT 2000',(pool,project_id))]
-                result['campaigns']=[dict(row) for row in c.execute("""SELECT p.*,
-                    EXISTS(SELECT 1 FROM steps s WHERE s.campaign_id=p.id AND s.channel='manual') AS has_manual_steps
-                    FROM campaigns p WHERE p.project_id=? AND p.status!='deleted' ORDER BY p.id DESC LIMIT 2000""",(project_id,))]
+                result['campaigns']=[dict(row) for row in c.execute("""WITH message_counts AS (
+                    SELECT m.campaign_id, COUNT(*) AS total, SUM(m.status='sent') AS sent,
+                        SUM(m.status='queued') AS queued, SUM(m.status='sending') AS sending,
+                        SUM(m.status='uncertain') AS uncertain
+                    FROM messages m JOIN campaigns p ON p.id=m.campaign_id
+                    WHERE p.project_id=? AND p.status!='deleted' AND m.deleted=0 GROUP BY m.campaign_id
+                    ) SELECT p.*,
+                    EXISTS(SELECT 1 FROM steps s WHERE s.campaign_id=p.id AND s.channel='manual') AS has_manual_steps,
+                    COALESCE(m.total,0) AS message_count, COALESCE(m.sent,0) AS sent_count,
+                    COALESCE(m.queued,0) AS queued_count, COALESCE(m.sending,0) AS sending_count,
+                    COALESCE(m.uncertain,0) AS uncertain_count
+                    FROM campaigns p LEFT JOIN message_counts m ON m.campaign_id=p.id
+                    WHERE p.project_id=? AND p.status!='deleted' ORDER BY p.id DESC LIMIT 2000""",(project_id,project_id))]
                 result['messages']=[dict(row) for row in c.execute("SELECT m.* FROM messages m JOIN campaigns p ON p.id=m.campaign_id WHERE p.project_id=? AND p.status!='deleted' AND m.deleted=0 ORDER BY m.id DESC LIMIT 2000",(project_id,))]
                 result['steps']=[dict(row) for row in c.execute("SELECT s.* FROM steps s JOIN campaigns p ON p.id=s.campaign_id WHERE p.project_id=? AND p.status!='deleted' ORDER BY s.position",(project_id,))]
                 result['totals']={'contacts':c.execute("SELECT COUNT(*) FROM contacts WHERE contact_pool=? AND status!='deleted'",(pool,)).fetchone()[0], 'campaigns':c.execute("SELECT COUNT(*) FROM campaigns WHERE project_id=? AND status!='deleted'",(project_id,)).fetchone()[0]}

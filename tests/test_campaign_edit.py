@@ -19,6 +19,25 @@ class CampaignEditTests(unittest.TestCase):
 
     def save(self,item):return campaign_edit.save(app.db,app.library,app.MAIL_LOCK,app.ai_copy,item)
 
+    def test_block_title_survives_edits_and_clone_without_rewriting_messages(self):
+        app.prepare(1)
+        with app.db() as c:
+            before = [tuple(row) for row in c.execute('SELECT id,subject,body FROM messages ORDER BY id')]
+        item = self.item()
+        item['steps'][0]['title'] = ' Pierwszy kontakt '
+        self.save(item)
+        self.assertEqual(self.item()['steps'][0]['title'], 'Pierwszy kontakt')
+        with app.db() as c:
+            self.assertEqual([tuple(row) for row in c.execute('SELECT id,subject,body FROM messages ORDER BY id')],before)
+            c.execute("UPDATE messages SET status='sent',sent_at=123 WHERE position=0")
+        item = self.item()
+        item['steps'][0]['title'] = 'Otwarcie rozmowy'
+        self.save(item)
+        previous_client = self.item()
+        previous_client['steps'][0].pop('title')
+        self.save(previous_client)
+        self.assertEqual(campaign_edit.clone(app.db,{'id':1})['steps'][0]['title'],'Otwarcie rozmowy')
+
     def test_email_length_applies_during_preparation(self):
         self.assertEqual(self.item()['email_length'], 'short')
         with patch('app.ai_service.ready', return_value=True), patch(
